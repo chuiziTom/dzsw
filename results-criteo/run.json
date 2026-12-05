@@ -1,0 +1,69 @@
+{
+  "source": "criteo-attribution",
+  "scenario": "observed",
+  "dataset_url": "https://huggingface.co/datasets/criteo/criteo-attribution-dataset",
+  "input_sha256": {
+    "criteo_attribution_dataset.tsv.gz": "94ac7a465564349bc7ba008602211d5990a3c53cc133abc0aadef61ea2391a98"
+  },
+  "published_archive_sha256": "94ac7a465564349bc7ba008602211d5990a3c53cc133abc0aadef61ea2391a98",
+  "config": {
+    "seed": 20261115,
+    "horizon_days": 7,
+    "windows_days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "lookback_days": 7,
+    "validation_start": 9,
+    "test_start": 18,
+    "drift_periods": [],
+    "coverage_thresholds": [
+      0.55,
+      0.7,
+      0.82,
+      0.92,
+      0.98
+    ],
+    "wait_penalty_per_day": 0.0004,
+    "bootstrap_draws": 1000,
+    "bootstrap_block_days": 2,
+    "replay_smoothing_days": 1
+  },
+  "dataset": {
+    "impressions": 16468027,
+    "clicked_impressions": 5947563,
+    "complete_day_clicks": 5770868,
+    "clicked_rows_with_conversion_timestamp": 782455,
+    "last_complete_day": 29,
+    "test_clicks": 1020082,
+    "test_positives": 86769,
+    "test_cvr": 0.08506080883693663,
+    "test_tail_excluded": 1285449,
+    "warmup_top_campaigns": [
+      30801593,
+      10341182,
+      28351001,
+      15398570,
+      17686799
+    ],
+    "selected_threshold": 0.55,
+    "early_cvr": 0.08629939142020601,
+    "campaign_mix_total_variation": 0.023170038248257717,
+    "early_day1_coverage": 0.6130066269688821,
+    "test_day1_coverage": 0.6142170590879231
+  },
+  "checks": {
+    "feedback_visible_only_after_arrival": true,
+    "late_feedback_right_censored_at_W": true,
+    "tail_excluded_even_if_positive_already_visible": true,
+    "published_archive_checksum": true,
+    "common_samples_and_metric_cross_checks": true
+  },
+  "python": "3.13.9",
+  "numpy": "2.5.3"
+}

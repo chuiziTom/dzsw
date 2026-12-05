@@ -1,0 +1,6 @@
+﻿source,scenario,threshold,validation_n,last_maturity_day,validation_log_loss,mean_w_days,objective
+criteo-attribution,observed,0.55,351718,17,0.28778266871961383,1.0,0.28818266871961384
+criteo-attribution,observed,0.7,351718,17,0.2878328114561675,2.5,0.2888328114561675
+criteo-attribution,observed,0.82,351718,17,0.2878154426717781,4.0,0.2894154426717781
+criteo-attribution,observed,0.92,351718,17,0.287780661815805,6.0,0.290180661815805
+criteo-attribution,observed,0.98,351718,17,0.28777606013135554,7.0,0.29057606013135556

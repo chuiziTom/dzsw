@@ -1,0 +1,5 @@
+.venv*/
+.wheelhouse/
+.plot-deps/
+__pycache__/
+data/
