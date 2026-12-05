@@ -51,8 +51,6 @@ class DelayedModels:
         hazard = np.where(risk > 0, rate(events_by_delay, risk), self.tail)
         survival = 1 - np.prod(1 - hazard, axis=-1)
 
-        # Conditional on the historical delay law, the log likelihood in p
-        # is concave. Include half a Bernoulli event and non-event for smoothing.
         f = self.cdf[:, caps].T
         censored = counts - events_by_age
         low, high = np.zeros_like(events, dtype=float), np.ones_like(events, dtype=float)
@@ -64,7 +62,6 @@ class DelayedModels:
             high = np.where(score > 0, high, p)
         decomposition = (low + high) / 2
         waits = counts.sum() or 1
-        # No-event observations contribute their censoring age, events their delay.
         information_age = ((censored * caps[:, None]).sum() +
                            (sales * np.arange(1, sales.shape[-1] + 1)).sum()) / waits
         return {"naive": naive, "survival": survival, "decomposition": decomposition}, {
@@ -75,13 +72,46 @@ class DelayedModels:
         }
 
 
-def coverage(history, lookback, windows):
-    """Share of positives seen by W among recently matured historical cohorts."""
+def coverage_pooled(history, lookback, windows):
+    """Pooled historical delay coverage, retained for ablation."""
     _, _, events = history.cohort(history.horizon, history.horizon + lookback - 1)
-    counts = events.sum(axis=(0, 1))
-    # Half-count in each bin avoids a zero denominator in sparse histories.
-    counts = counts + .5
+    counts = events.sum(axis=(0, 1)) + .5
     return counts.cumsum()[np.asarray(windows) - 1] / counts.sum()
+
+
+def coverage(history, lookback, windows):
+    """Estimate delay coverage for the recent click mix.
+
+    Group delay PMFs shrink toward the pooled PMF with 20 prior conversions;
+    group CVRs shrink toward pooled CVR with 50 prior clicks. Positive-mass
+    weights are then computed from recent group traffic.
+    """
+    _, mature_counts, mature_events = history.cohort(
+        history.horizon, history.horizon + lookback - 1
+    )
+    _, recent_counts, _ = history.cohort(1, lookback)
+    events_by_group = mature_events.sum(axis=0)
+    mature_clicks = mature_counts.sum(axis=0)
+    current_clicks = recent_counts.sum(axis=0)
+    horizon = history.horizon
+
+    pooled_events = events_by_group.sum(axis=0)
+    pooled_pmf = (pooled_events + .5) / (pooled_events.sum() + .5 * horizon)
+    delay_prior = 20.0
+    group_pmf = (
+        events_by_group + delay_prior * pooled_pmf[None, :]
+    ) / (events_by_group.sum(axis=1, keepdims=True) + delay_prior)
+    group_cdf = group_pmf.cumsum(axis=1)
+
+    pooled_cvr = (pooled_events.sum() + .5) / (mature_clicks.sum() + 1)
+    cvr_prior = 50.0
+    group_cvr = (
+        events_by_group.sum(axis=1) + cvr_prior * pooled_cvr
+    ) / (mature_clicks + cvr_prior)
+    positive_mass = current_clicks * group_cvr
+    if positive_mass.sum() <= 0:
+        return coverage_pooled(history, lookback, windows)
+    return (group_cdf[:, np.asarray(windows) - 1].T @ positive_mass) / positive_mass.sum()
 
 
 def choose_window(windows, fractions, target):
