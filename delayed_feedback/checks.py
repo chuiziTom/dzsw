@@ -2,7 +2,7 @@ import numpy as np
 
 from .data import Clicks, History, mature_mask
 from .metrics import metrics
-from .models import hazards, view
+from .models import fit_exponential_delay, hazards, view
 
 
 def verify_boundaries():
@@ -27,9 +27,17 @@ def verify_boundaries():
             assert view(history.cohort(7, 7), h)[2].sum() == 2
     assert history.sales[7].sum() == 1
     assert mature_mask(clicks, 0, 9, h, 8).tolist() == [True, True, False]
+    exp_cvr, exp_rate = fit_exponential_delay(
+        np.array([[12, 8, 5, 3], [3, 5, 8, 12]], dtype=float),
+        np.array([[10, 8, 5, 4], [15, 10, 8, 6]], dtype=float),
+    )
+    assert exp_cvr.shape == (2,) and exp_rate.shape == (2,)
+    assert np.all(np.isfinite(exp_cvr)) and np.all((exp_cvr > 0) & (exp_cvr < 1))
+    assert np.all(np.isfinite(exp_rate)) and np.all(exp_rate > 0)
     return {"feedback_visible_only_after_arrival": True,
             "late_feedback_right_censored_at_W": True,
-            "tail_excluded_even_if_positive_already_visible": True}
+            "tail_excluded_even_if_positive_already_visible": True,
+            "parametric_exponential_baseline_finite": True}
 
 
 def verify_results(clicks, config, results, bias, daily, tuning, selected, scored):

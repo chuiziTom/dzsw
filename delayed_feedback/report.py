@@ -45,6 +45,8 @@ METHOD = r"""# 延迟转化反馈建模
 
 在给定特征和适当的时间条件后，删失与潜在延迟独立，且各年龄到 H 都有足够风险集覆盖时，可用生存曲线识别 p。若同一目标人群的 G 可从成熟数据学习并迁移，短窗下只要有正概率观察到 G(a) > 0 的年龄，也可利用 p·G(a) 识别 p。若只有短窗且延迟分布未知，观测仅识别窗内各日转化概率及总和 p·G(W)。多个 p 和尾部分布可以产生同样数据。G(a) 很小则有效正例少，估计方差和延迟分布误差的影响增大。漂移会让年龄与队列状态相关，破坏历史尾部风险或延迟分布的迁移假设。成熟标签也反映较旧队列，估计当前组内 CVR 会有滞后。
 
+**参数化延迟基线。** 新增 `chapelle_exp`：在有限时限 H 内使用截断指数延迟分布，联合估计 CVR 质量 p 和指数速率 λ；对 λ 做网格剖面搜索，并对每个 λ 求解删失似然下的 p。它是 Chapelle（2014）指数延迟思想的可运行参数化基线，不应表述为对原论文全部算法细节的逐项复现。
+
 **论文结论及范围。** Chapelle（2014）使用 CVR 和指数延迟的联合观测似然。Yang 等（2021）的 ES-DFM 从经过时间采样后再接收迟到正例的训练分布出发，学习延迟正例和真实负例的概率，用重要性权重近似理想二元损失。论文的无偏性结论依赖理想权重。这里的分解是有限 (H) 下的分类延迟分布和删失似然实现，未执行 ES-DFM 的重复正例、重要性加权或神经网络实验。[Chapelle 2014 原论文](https://doi.org/10.1145/2623330.2623634) · [Yang 等 2021 原论文](https://ojs.aaai.org/index.php/AAAI/article/view/16587)
 """
 
@@ -115,7 +117,7 @@ def write_report(path, sections, manifest):
               "| 场景 | 模型 | W 策略 | Log Loss | PR-AUC（AP） | ECE | 偏差（百分点） | 平均 W | 平均观察时长（天） |",
               "|---|---|---|---:|---:|---:|---:|---:|---:|"]
     for r in sections["replay_metrics"]:
-        if r["policy"] not in {"adaptive", "5", str(h)}:
+        if r["policy"] not in {"adaptive", "adaptive_pooled", "5", str(h)}:
             continue
         lines.append(f"| {r['scenario']} | {r['model']} | {r['policy']} | {r['log_loss']:.6f} "
                      f"| {r['pr_auc_ap']:.6f} | {r['ece_10']:.6f} | {pp(r['bias'])} "
@@ -124,15 +126,19 @@ def write_report(path, sections, manifest):
         scenario = r["scenario"]
         compared = [x for x in sections["replay_metrics"]
                     if x["scenario"] == scenario and x["model"] == "decomposition"]
-        best_fixed = min((x for x in compared if x["policy"] != "adaptive"), key=lambda x: x["log_loss"])
+        best_fixed = min((x for x in compared if x["policy"] not in {"adaptive", "adaptive_pooled"}), key=lambda x: x["log_loss"])
         adaptive = next(x for x in compared if x["policy"] == "adaptive")
+        pooled = next(x for x in compared if x["policy"] == "adaptive_pooled")
         delta = adaptive["log_loss"] - best_fixed["log_loss"]
+        pooled_delta = pooled["log_loss"] - adaptive["log_loss"]
         threshold = r["threshold"]
         lines += ["", f"{scenario} 的历史验证选出阈值 {threshold:.2f}，测试期出现的 W 为 "
                   f"{window_range(r['adaptation_days'])} 天。"
                   f"相对测试 Log Loss 最低的固定窗 W={best_fixed['policy']} 天，"
                   f"自适应 Log Loss 差为 {delta:+.6f}，平均 W 差为 "
-                  f"{adaptive['mean_w_days']-best_fixed['mean_w_days']:+.2f} 天。"]
+                  f"{adaptive['mean_w_days']-best_fixed['mean_w_days']:+.2f} 天。"
+                  f"在相同验证阈值下，分组流量加权相对 pooled 覆盖率消融的 Log Loss 差为 {pooled_delta:+.6f}，"
+                  f"平均 W 差为 {adaptive['mean_w_days']-pooled['mean_w_days']:+.2f} 天。"]
 
     lines += ["", "上述固定窗最优值来自测试结果，用于描述对照。漂移下自适应相对固定长窗的微小差异"
               "没有做跨种子或跨漂移模式验证。漂移场景的覆盖率来自已经成熟的队列，响应受 H 天成熟等待影响，"

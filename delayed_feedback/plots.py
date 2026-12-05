@@ -10,6 +10,7 @@ MODELS = {
     "mature": ("Mature", "#4e5969", "x"),
     "survival": ("Survival", "#176291", "s"),
     "decomposition": ("CVR + delay", "#007a63", "D"),
+    "chapelle_exp": ("Chapelle exp.", "#7a5195", "^"),
 }
 
 
@@ -51,7 +52,7 @@ def replay_figure(rows, output, config, source="Synthetic stream replay"):
     fig, axes = plt.subplots(2, len(scenarios), squeeze=False, figsize=(11, 6),
                              sharex="col", layout="constrained")
     h = config["horizon_days"]
-    comparison = [("adaptive", "#007a63")]
+    comparison = [("adaptive", "#007a63"), ("adaptive_pooled", "#8a6d3b")]
     if 5 in config["windows_days"] and h != 5:
         comparison.append(("5", "#596476"))
     comparison.append((str(h), "#ab4400"))
@@ -83,8 +84,11 @@ def replay_figure(rows, output, config, source="Synthetic stream replay"):
             residual = 100 * np.array([r["bias"] for r in scored])
             k = min(len(residual), config.get("replay_smoothing_days", 5))
             smoothed = np.convolve(residual, np.ones(k) / k, mode="valid")
+            label = ("Adaptive (mix-weighted)" if policy == "adaptive"
+                     else "Adaptive (pooled)" if policy == "adaptive_pooled"
+                     else f"Fixed W={policy}")
             bias_ax.plot([r["day"] for r in scored[k-1:]], smoothed, color=color,
-                         label="Adaptive" if policy == "adaptive" else f"Fixed W={policy}")
+                         label=label)
         bias_ax.axhline(0, color="#b5bac2", linewidth=1, zorder=0)
         bias_ax.set_xlabel("Click day")
         if j == 0:
