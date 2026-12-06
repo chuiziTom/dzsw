@@ -1,48 +1,83 @@
 # 延迟转化反馈建模
 
-**数据说明：** 本仓库不含完整 Criteo 数据集。samples/criteo-sample.tsv 仅有 6 条格式样本；见 [样本说明](samples/README.md)。复现真实数据实验，请从原始发布页下载完整数据，再放入 data/。
+**数据说明：** 本仓库不含完整 Criteo 数据集。`samples/criteo-sample.tsv` 仅有 6 条格式样本，见 [样本说明](samples/README.md)。复现真实数据实验需从原始发布页下载完整数据，放入 `data/`。
 
-使用 Criteo 真实日志评估 7 天内的转化概率，并提供 14 天时限的合成实验。实现朴素和成熟标签基线、离散时间生存模型、CVR–延迟分解模型，以及固定窗与自适应窗流式回放。
+预测点击后 ``W`` 天内是否会转化（标签时限 ``H = 14`` 天），并处理“点击已入账、转化还没回来”的右删失问题。仓库包含模型实现、可复现实验套件、单元测试与一份完整报告。
 
-## 复现
+## 一条命令复现
 
-在工作区使用 **Python 3.13** 和 PowerShell 运行一条命令，创建项目虚拟环境、安装锁定依赖、完成两种合成场景并触发边界验收。
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1
-```
-
-当前工作区已缓存 Windows x64 的依赖 wheel。可在无网络时使用已实际验证的命令，从一个新的虚拟环境复现。
+用 **Python 3.13** 和 PowerShell，在工作区根目录运行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Offline -EnvironmentDir .venv-final
+powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Suite
 ```
 
-若依赖已安装，可直接运行 `python -m delayed_feedback --config config.json --output results`。改配置时保证观察窗包含 H，且留出足够的热身、成熟验证及测试时间。单独执行三条边界检查用 `python -m delayed_feedback --check-only`。
+脚本依次执行：边界与统计检查（`--check-only`）→ 主实验（稳定/突变场景的冻结窗口对照与可识别性）→ 六个消融 → 八个漂移场景 → 20 个随机种子的窗口偏差与收敛拟合 → 由 CSV 重新拼装报告 → `unittest` 测试集。所有产物写入 `results-review/`，**不会覆盖** 原有的 `results/` 与 `results-criteo/`。
 
-## 文件
+无网络时可用已缓存的 wheel：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Suite -Offline -EnvironmentDir .venv
+```
+
+单独使用：`python -m delayed_feedback --config config.json --output results` 跑原 CLI（`--check-only` / `--criteo` 同理）；`python -m unittest discover -s tests -t .` 只跑测试（当前 53 个用例）。
+
+## 目录
 
 | 路径 | 内容 |
 |---|---|
-| `config.json` | 种子、时间窗、漂移区间、历史调参候选 |
-| `delayed_feedback/data.py` | 数据生成器、分批事件流、反馈状态 |
-| `delayed_feedback/models.py` | 四种模型及自适应窗口规则 |
-| `delayed_feedback/replay.py` | 冻结窗口实验、历史调参和逐日回放 |
-| [报告](results/报告.md) | 定义、似然、可识别性、实验结果与局限 |
-| [窗口偏差曲线](results/window_bias.png) · [窗口数值](results/window_bias.csv) | 有符号与绝对偏差、95% 区间及合成真值对照 |
-| [回放总表](results/replay_metrics.csv) · [每日记录](results/replay_daily.csv) · [回放图](results/replay.png) | 固定策略与自适应策略，日期、指标及观察时长 |
-| [验证候选](results/tuning.csv) · [样本概况](results/dataset.csv) · [运行记录](results/run.json) | 历史阈值选择、转化率、执行环境和验收 |
+| `config.json` | 种子、时限、候选窗口、历史回看、覆盖阈值、等待成本、自助法参数 |
+| `delayed_feedback/data.py` | 6 组流量生成器、延迟分布、8 种漂移场景、反馈入账 `History` |
+| `delayed_feedback/models.py` | 朴素/成熟标签、离散生存、CVR–延迟分解、Chapelle 指数、ES-DFM 权重、覆盖率与窗口选择 |
+| `delayed_feedback/replay.py` | 先预测后入账的流式回放、验证期冻结阈值调参、自适应窗 |
+| `delayed_feedback/metrics.py` | Log Loss、AP（并列折叠）、10 桶 ECE、移动块自助法、指数衰减拟合 |
+| `delayed_feedback/checks.py` | 边界、模型、覆盖率与策略的四类验收检查 |
+| `delayed_feedback/plots.py` | 全部图（偏差、回放、消融、漂移、多种子、收敛、恢复） |
+| `experiments/` | `run_main` / `run_ablation` / `run_drift` / `run_multiseed` / `build_report` |
+| `tests/` | 生成器、删失似然、模型等价性、指标、回放与泄漏防护的单元测试 |
+| `results-review/` | 本次升级的全部产物与 [报告](results-review/报告.md) |
+| `results/` · `results-criteo/` | 原有合成实验与真实数据实验的结果（保留未动） |
 
-概率与偏差在 CSV 中以 0 到 1 的概率单位记录，图上偏差单位为百分点。`policy` 为固定 W 的天数或 `adaptive`。`replay_daily.csv` 的 `as_of` 是用于当日预测的最后反馈日，`scored_n=0` 表示该日点击还未成熟，评分字段留空。`mean_observed_duration_days` 是建模时已经观察到的反馈时长，`mean_training_age_days` 是相应样本的点击年龄。
+`results-review/` 里每个数字都能回到一张 CSV：`window_bias.csv`（冻结窗口偏差与 95% 区间）、`replay_metrics.csv`（模型 × 策略）、`replay_daily.csv`（逐日预测与 `as_of`）、`tuning.csv`（阈值候选）、`identifiability.csv`（λ 剖面似然）、`ablation*.csv`、`coverage_gap.csv`（分组加权 vs 池化覆盖率）、`drift_*.csv`、`multi_seed*.csv`、`convergence.csv`。报告 20 节的正文全部由 `build_report.py` 从这些文件回读生成，不存在手写数字。
+
+概率与偏差在 CSV 中以 0–1 的概率单位记录，图上偏差为百分点。`policy` 取固定 W 的天数或 `adaptive`；`replay_daily.csv` 的 `as_of` 是当日预测可用的最后反馈日，`scored_n=0` 表示该日点击尚未成熟。
+
+## 方法范围（避免过度声明）
+
+| 名称 | 实现 | 与文献的关系 |
+|---|---|---|
+| Naive | 直接把窗内未转化当负样本 | 基线 |
+| Mature Label | 只用已满 ``H`` 天的成熟队列 | 基线 |
+| Discrete Survival | Kaplan–Meier 型非参数风险，风险集截断到观察窗 | 标准离散生存分析 |
+| CVR–Delay Decomposition | ``p·G(W)`` 矩估计 + 借成熟队列的延迟 CDF | 等价于 Chapelle 的分解式 |
+| Chapelle Exponential | 截断指数 `g(d)`，λ 在**成熟锚点**上剖面拟合 | 复现 Chapelle (2014) 的参数族与似然，不是全文复现；窗口很小时 λ 与 ``p`` 不可分辨，`identifiability.csv` 给出剖面似然的平坦度量化 |
+| ES-DFM Weighted | 去重后的重要性权重 ``w(1)=1/G(ã)``、``w(0)=prn``，不动点求解 | 复现 Yang et al. (AAAI-21) 的**重加权机制**；论文的重复正样本插入、三个神经网络头未实现，故不称“复现论文模型” |
+| Proposed | 按当前流量构成加权的覆盖率 ``Ĝ(W)=Σ_g n_g p_g G_g(W)/Σ_g n_g p_g``（延迟 PMF 与组 CVR 两级收缩）+ 冻结阈值的自适应窗口 | 本作业的创新点 |
+
+## 主要结论（seed 20261115）
+
+| 场景 / 模型 | 平均 W | 偏差（对真值） | Log Loss | AP | ECE |
+|---|---:|---:|---:|---:|---:|
+| stable · naive | 1 | −6.63pp | 0.34542 | 0.1546 | 0.0663 |
+| stable · decomposition | 1 | +0.39pp | 0.28689 | 0.1538 | 0.0058 |
+| stable · decomposition | 14 | −0.04pp | 0.28571 | 0.1578 | 0.0019 |
+| stable · decomposition adaptive | 3.00 | +0.08pp | 0.28606 | 0.1575 | 0.0022 |
+| abrupt · naive | 1 | −12.58pp | 0.58298 | 0.2014 | 0.1258 |
+| abrupt · decomposition adaptive | 5.33 | −3.46pp | 0.39948 | 0.2186 | 0.0346 |
+| abrupt · decomposition | 14 | −2.03pp | 0.39175 | 0.2243 | 0.0203 |
+
+要点：删失校正把 1 天窗口的偏差从 −6.6pp 压到 +0.4pp，同时 Log Loss 降 0.059；窗口拉满后它主要变成降方差。自适应窗把平均等待降到 3 天（稳定）/ 5.3 天（突变），但**没有**超过事后挑选的最优固定窗——固定窗的最优值使用了未来信息。20 个种子上朴素估计的 ``|Bias|`` 随 W 单调衰减，每日约 ×0.839（R² = 0.963），这是该生成过程下的经验速率，不是普遍定律。漂移场景的最强失效为 `abrupt` 峰值 8.53pp、半恢复 7 天。
 
 ## 真实数据实验
 
-真实数据入口使用 [Criteo Attribution Modeling for Bidding Dataset](https://huggingface.co/datasets/criteo/criteo-attribution-dataset)（CC BY-NC-SA 4.0）。请将完整压缩包下载到 `data/criteo_attribution_dataset.tsv.gz`，共 653,015,824 字节，请按发布方提供的 SHA-256 校验。下载完整数据并安装项目依赖后，可运行下列命令。
+入口为 [Criteo Attribution Modeling for Bidding Dataset](https://huggingface.co/datasets/criteo/criteo-attribution-dataset)（CC BY-NC-SA 4.0）。把完整压缩包放到 `data/criteo_attribution_dataset.tsv.gz`（653,015,824 字节，按发布方 SHA-256 校验；`results-criteo/run.json` 记录了本机实测的校验值）后运行：
 
 ```powershell
-& .\.venv-final\Scripts\python.exe -m delayed_feedback --criteo .\data\criteo_attribution_dataset.tsv.gz
+& .\.venv\Scripts\python.exe -m delayed_feedback --criteo .\data\criteo_attribution_dataset.tsv.gz
 ```
 
-默认输出到 `results-criteo`。查看 [真实数据报告](results-criteo/报告.md)、[偏差曲线](results-criteo/window_bias.png)、[流式回放](results-criteo/replay.png) 和 [运行记录](results-criteo/run.json)。数据只记录曝光时间，因此在发生点击的曝光上用曝光时间近似点击时间。真实数据使用 7 天标签时限，时间划分和反馈入账规则见报告。
+默认输出 `results-criteo`。该数据集**只记录曝光时间**，因此在发生点击的曝光行上用曝光时间近似点击时间，这是一个明确的代理变量假设；标签时限用 7 天，时间划分与入账规则见报告。Criteo Sponsored Search Conversion Log 提供真实点击时间，但本环境没有该档案，因此真实数据结论只限 Attribution，不与合成结论混合陈述。
 
-原始合成实验使用程序生成的 synthetic-v1，其中稳定与受控漂移场景用于检验可识别性和偏差收敛速率。
+## 已知局限
+
+单一延迟分布族、6 个分组常值预测器（PR-AUC 只反映组间排序）、``G`` 一律从成熟队列借用（可错的迁移假设）、窗口只能取 8 个离散候选（因此覆盖率的小幅改进会被阈值网格吸收）、真实日志只有一份历史因而无法做多种子重复抽样。

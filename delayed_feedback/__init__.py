@@ -1,1 +1,1 @@
-"""Reproducible experiments on delayed conversion feedback."""
+"""Delayed conversion feedback modelling."""

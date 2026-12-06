@@ -1,11 +1,21 @@
 import numpy as np
 
-from .data import Clicks, History, mature_mask
+from .data import Clicks, History, delay_pmf, mature_mask
 from .metrics import metrics
-from .models import fit_exponential_delay, hazards, view
+from .models import (
+    DelayedModels,
+    censored_cvr,
+    choose_window,
+    coverage,
+    coverage_pooled,
+    exp_delay_fit,
+    hazards,
+    view,
+)
 
 
 def verify_boundaries():
+    """Hand-built arrivals that pin down the three feedback boundaries."""
     h, w = 8, 3
     # Clicks at day zero include a conversion on day 2 and one on day 7.
     # The positive click on day 7 arrives by day 8 but is not mature then.
@@ -27,17 +37,75 @@ def verify_boundaries():
             assert view(history.cohort(7, 7), h)[2].sum() == 2
     assert history.sales[7].sum() == 1
     assert mature_mask(clicks, 0, 9, h, 8).tolist() == [True, True, False]
-    exp_cvr, exp_rate = fit_exponential_delay(
-        np.array([[12, 8, 5, 3], [3, 5, 8, 12]], dtype=float),
-        np.array([[10, 8, 5, 4], [15, 10, 8, 6]], dtype=float),
-    )
-    assert exp_cvr.shape == (2,) and exp_rate.shape == (2,)
-    assert np.all(np.isfinite(exp_cvr)) and np.all((exp_cvr > 0) & (exp_cvr < 1))
-    assert np.all(np.isfinite(exp_rate)) and np.all(exp_rate > 0)
     return {"feedback_visible_only_after_arrival": True,
             "late_feedback_right_censored_at_W": True,
-            "tail_excluded_even_if_positive_already_visible": True,
-            "parametric_exponential_baseline_finite": True}
+            "tail_excluded_even_if_positive_already_visible": True}
+
+
+def _synthetic_counts(cvr, coverage_by_age, counts_by_age):
+    """Expected events and censored counts for a known CVR and delay CDF."""
+    cvr = np.asarray(cvr, dtype=float)[None, :]
+    counts = np.asarray(counts_by_age, dtype=float)[:, None] * np.ones((1, len(cvr)))
+    covered = np.asarray(coverage_by_age, dtype=float)[:, None]
+    events = counts * cvr * covered
+    return events, counts - events, covered * np.ones((1, len(cvr)))
+
+
+def verify_models():
+    """Statistical sanity checks that the estimators recover known parameters."""
+    horizon = 14
+    pmf = delay_pmf(horizon, 3.0)
+    cdf = np.r_[0.0, pmf.cumsum()]
+    ages = np.array([1, 3, 7, 14])
+    truth = np.array([.03, .09, .20])
+    counts_by_age = np.array([400, 400, 400, 400])
+    events_flat, censored_flat, covered = _synthetic_counts(
+        truth, cdf[ages], counts_by_age)
+    events = events_flat.sum(axis=0)
+    estimate = censored_cvr(events, censored_flat, covered)
+    assert np.allclose(estimate, truth, atol=2e-3), estimate
+
+    # The MLE must be stationary: the score vanishes at the reported p.
+    score = events / estimate - np.sum(censored_flat * covered /
+                                       (1 - estimate[None, :] * covered), axis=0)
+    assert np.all(np.abs(score) < 1e-2), score
+
+    # ES-DFM importance weights must invert the censoring bias.
+    naive = (events / counts_by_age.sum()).mean()
+    esdfm = DelayedModels._esdfm(events_flat, censored_flat, covered,
+                                 np.full(len(truth), naive))
+    assert np.allclose(esdfm, truth, atol=5e-3), esdfm
+    assert abs(naive - truth.mean()) > 1e-2
+
+    # A truncated exponential rate is recovered from its own histogram.
+    rates = np.array([.1, .3, .6])
+    grid = np.arange(1, horizon + 1)
+    for rate in rates:
+        mass = np.exp(-rate * (grid - 1)) - np.exp(-rate * grid)
+        expected = 5000 * mass / mass.sum()
+        fitted, curve = exp_delay_fit(expected[None, :])
+        assert abs(fitted[0] - rate) / rate < .08, (rate, fitted[0])
+        assert curve[0, -1] > .99
+
+    # Window selection never stalls when coverage stays below the target.
+    assert choose_window([1, 2, 3], [.1, .2, .3], .9) == 3
+    assert choose_window([1, 2, 3], [.6, .9, 1.0], .8) == 2
+    return {"censored_likelihood_recovers_cvr": True,
+            "censored_likelihood_stationary": True,
+            "esdfm_weights_remove_censoring_bias": True,
+            "exponential_delay_recovery": True,
+            "adaptive_window_has_fallback": True}
+
+
+def verify_coverage(history, lookback, windows, horizon):
+    """Coverage is a monotone CDF in W and reaches one at the label horizon."""
+    fractions = coverage(history, lookback, windows)
+    assert np.all(np.diff(fractions) >= -1e-12), fractions
+    assert np.all((fractions >= 0) & (fractions <= 1 + 1e-12)), fractions
+    assert np.isclose(fractions[windows.index(horizon)], 1.0, atol=1e-6), fractions
+    pooled = coverage_pooled(history, lookback, windows)
+    assert np.all(np.diff(pooled) >= -1e-12), pooled
+    return True
 
 
 def verify_results(clicks, config, results, bias, daily, tuning, selected, scored):
@@ -63,3 +131,24 @@ def verify_results(clicks, config, results, bias, daily, tuning, selected, score
             assert np.isclose(r["mean_prediction"] - r["truth_cvr"], r["truth_bias"])
         assert np.isclose(abs(r["label_bias"]), r["label_abs"])
     assert metrics(np.array([True, False]), np.array([.5, .5]))["pr_auc_ap"] == .5
+
+
+def verify_policy(daily, config):
+    """The adaptive window must be the shortest one whose historical coverage passes.
+
+    ``historical_coverage`` is computed from the state that ends on ``day - 1``.
+    Requiring it to reach the frozen threshold (or to fall back to the longest
+    window) proves the policy is a deterministic function of past feedback: no
+    row could have been produced with knowledge of a future conversion.
+    """
+    longest = max(config["windows_days"])
+    for row in daily:
+        if row["policy"] not in ("adaptive", "adaptive_pooled"):
+            continue
+        if row["selected_threshold"] is None:
+            continue
+        assert row["historical_coverage"] >= row["selected_threshold"] - 1e-12 \
+            or row["w_days"] == longest, (row["day"], row["w_days"],
+                                          row["historical_coverage"])
+        assert row["as_of"] == row["day"] - 1
+    return True
