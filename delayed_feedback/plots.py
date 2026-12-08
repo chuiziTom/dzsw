@@ -12,6 +12,8 @@ MODELS = {
     "decomposition": ("CVR x delay", "#007a63", "D"),
     "chapelle_exp": ("Chapelle exp.", "#7a5195", "^"),
     "esdfm_weighted": ("ES-DFM weights", "#b5651d", "v"),
+    "ulc_group": ("ULC counterfactual", "#3b78a0", "X"),
+    "ddfm_group": ("DDFM dual", "#9a6b2f", "p"),
     "decomposition_local": ("No history", "#8a6d3b", "P"),
     "decomposition_pooled_delay": ("Pooled delay", "#5b8c5a", "<"),
     "decomposition_windowed": ("No matured data", "#8b5a2b", "h"),
@@ -144,7 +146,8 @@ def drift_figure(rows, output, h):
     """Log loss and signed bias per drift scenario for the evaluated models."""
     scenarios = list(dict.fromkeys(row["scenario"] for row in rows))
     models = [m for m in ("naive", "mature", "decomposition", "esdfm_weighted",
-                          "chapelle_exp") if any(r["model"] == m for r in rows)]
+                          "chapelle_exp", "ulc_group", "ddfm_group")
+              if any(r["model"] == m for r in rows)]
     x = np.arange(len(scenarios))
     width = .8 / max(len(models), 1)
     fig, axes = plt.subplots(2, 1, figsize=(11, 7), layout="constrained", sharex=True)
@@ -172,7 +175,8 @@ def multiseed_figure(rows, output, h, metric="label_bias"):
     """Mean bias vs W with a 95% interval across seeds."""
     scenarios = list(dict.fromkeys(row["scenario"] for row in rows))
     models = [m for m in ("naive", "mature", "decomposition", "esdfm_weighted",
-                          "chapelle_exp") if any(r["model"] == m for r in rows)]
+                          "chapelle_exp", "ulc_group", "ddfm_group")
+              if any(r["model"] == m for r in rows)]
     fig, axes = plt.subplots(1, len(scenarios), figsize=(11, 4.4), squeeze=False,
                              layout="constrained", sharex=True)
     for j, scenario in enumerate(scenarios):
