@@ -85,6 +85,10 @@ def build(output):
     esdfm1 = pick(results, scenario="stable", model="esdfm_weighted", policy="1")
     chap1 = pick(results, scenario="stable", model="chapelle_exp", policy="1")
     surv1 = pick(results, scenario="stable", model="survival", policy="1")
+    ulc1 = pick(results, scenario="stable", model="ulc_group", policy="1")
+    ddfm1 = pick(results, scenario="stable", model="ddfm_group", policy="1")
+    ulch = pick(results, scenario="stable", model="ulc_group", policy=str(h))
+    ddfmh = pick(results, scenario="stable", model="ddfm_group", policy=str(h))
     ab_naive1 = pick(results, scenario="abrupt", model="naive", policy="1")
     ab_naiveh = pick(results, scenario="abrupt", model="naive", policy=str(h))
     ab_decomp1 = pick(results, scenario="abrupt", model="decomposition", policy="1")
@@ -169,14 +173,14 @@ def build(output):
               "![窗口偏差曲线](window_bias.png)", "",
               "### 9.1 稳定场景：标签偏差（百分点）", ""]
     lines += model_table(bias, ["naive", "mature", "survival", "decomposition",
-                                "chapelle_exp", "esdfm_weighted",
+                                "chapelle_exp", "esdfm_weighted", "ulc_group", "ddfm_group",
                                 "decomposition_local", "decomposition_pooled_delay",
                                 "decomposition_windowed"],
                          config["windows_days"], metric="label_bias", key="w_days")
     lines += ["", "### 9.2 漂移场景（`abrupt`）：标签偏差（百分点）", ""]
     lines += model_table([row for row in bias if row["scenario"] == "abrupt"],
                          ["naive", "mature", "survival", "decomposition",
-                          "chapelle_exp", "esdfm_weighted"],
+                          "chapelle_exp", "esdfm_weighted", "ulc_group", "ddfm_group"],
                          config["windows_days"], metric="label_bias", key="w_days")
     lines += ["", "### 9.3 可识别性诊断", "",
               "对每个 ``W`` 比较三种估计：朴素（窗内事件比）、借速率（λ 从成熟队列拟合）、"
@@ -201,7 +205,7 @@ def build(output):
               "| 场景 | 模型 | 策略 | Log Loss | PR-AUC | ECE | 偏差（pp） | 平均 W | 平均观察时长 |",
               "|---|---|---|---:|---:|---:|---:|---:|---:|"]
     shown = ("naive", "mature", "survival", "decomposition", "chapelle_exp",
-             "esdfm_weighted")
+             "esdfm_weighted", "ulc_group", "ddfm_group")
     for row in results:
         if row["model"] not in shown:
             continue
@@ -316,8 +320,15 @@ def build(output):
               "与方法 D/E/F 共享同一“借用历史延迟、只估其中一部分参数”的信息假设一致。"
               "三者与 `decomposition` 的一致性本身就是 3.2 节等价条件的实证检验："
               "生存模型用非参数风险、Chapelle 用参数化指数、ES-DFM 用重要性权重，"
-              "都不约而同地回到同一个 p 附近。", "",
-              "### 14.2 自适应窗口买到了什么", "",
+              "都不约而同地回到同一个 p 附近。", ""]
+    lines += ["### 14.2 近年方法基线：ULC 与 DDFM", "",
+              f"新增的 `ulc_group` 在稳定场景 W=1 的 Log Loss / Bias 为 {f(ulc1, 'log_loss'):.5f} / {pp(f(ulc1, 'bias'))}pp，"
+              f"W={h} 时为 {f(ulch, 'log_loss'):.5f} / {pp(f(ulch, 'bias'))}pp；"
+              f"`ddfm_group` 对应为 {f(ddfm1, 'log_loss'):.5f} / {pp(f(ddfm1, 'bias'))}pp，"
+              f"W={h} 时为 {f(ddfmh, 'log_loss'):.5f} / {pp(f(ddfmh, 'bias'))}pp。"
+              "两者是 KDD 2023 ULC 与 CIKM 2023 DDFM 的分组表机制级近似，"
+              "不是原论文神经网络完整复现。应以本次重新运行的 CSV 为准，不与论文原文的大规模特征模型结果直接横向排名。", ""]
+    lines += ["### 14.3 自适应窗口买到了什么", "",
               f"稳定场景自适应把平均等待从 {h} 天降到 {f(adaptive, 'mean_w_days'):.1f} 天，"
               f"Log Loss 从 {f(decomph, 'log_loss'):.5f} 变为 {f(adaptive, 'log_loss'):.5f}"
               f"（差 {f(adaptive, 'log_loss') - f(decomph, 'log_loss'):+.5f}）。"
@@ -328,7 +339,7 @@ def build(output):
               "结论应当克制：**自适应策略没有在 Log Loss 上超过事后挑选的最优固定窗，"
               "它的收益是把反馈时延降低到 1/4 量级，并在漂移发生后自动拉长窗口**。"
               "在漂移场景里平均 W 从 3 天升到 5 天以上，正是这种自动拉长的证据。", "",
-              "### 14.3 为什么分组加权与分组延迟的消融接近零", "",
+              "### 14.4 为什么分组加权与分组延迟的消融接近零", "",
               f"A4 的 ΔLogLoss 为 {f(a4, 'delta_log_loss'):+.5f}。这不是“没测出来”，"
               "而是差异确实小于阈值网格的分辨率。`coverage_gap.csv` 直接对比了同一时刻的"
               "分组加权覆盖率与池化覆盖率（`abrupt` 场景、漂移起点后 45 天内逐日、窗口 1–14 天）："
@@ -349,7 +360,7 @@ def build(output):
               "所以 A4 的 Log Loss 差异落在噪声量级。**这说明当前阈值离散化对这项改进不敏感，"
               "而不是加权无效**；把窗口选择改成连续决策（例如直接最小化期望损失）才能让它显现。"
               "A3 同理：延迟分布的组间差异被“40% 快速 + 60% 慢速”的混合冲淡，池化损失很小。", "",
-              "### 14.4 漂移下历史延迟的失效机制", "",
+              "### 14.5 漂移下历史延迟的失效机制", "",
               "漂移把延迟变慢后，成熟队列仍反映旧的（更快的）延迟形状。"
               "同样的窗内事件数在旧形状下意味着更高的 p，于是模型在一段时间内**高估** CVR，"
               "直到 ``H + lookback`` 天后新的成熟队列替换旧队列。"
@@ -373,19 +384,31 @@ def build(output):
               "真实数据的区间只刻画测试日抽样波动。", ""]
 
     lines += ["## 16. 参考文献", "",
-              "1. Chapelle, O. (2014). Modeling Delayed Feedback in Display Advertising. "
-              "*KDD '14*. https://doi.org/10.1145/2623330.2623634",
+              "1. Chapelle, O. (2014). Modeling Delayed Feedback in Display Advertising. *KDD '14*. "
+              "https://doi.org/10.1145/2623330.2623634",
               "2. Yang, J.-Q., Li, X., Han, S., Zhuang, T., Zhan, D.-C., Zeng, X., & Tong, B. (2021). "
-              "Capturing Delayed Feedback in Conversion Rate Prediction via Elapsed-Time Sampling. "
-              "*AAAI-21*, 35(5). https://ojs.aaai.org/index.php/AAAI/article/view/16587",
-              "3. Criteo AI Lab. *Criteo Attribution Modeling for Bidding Dataset*. "
-              "https://huggingface.co/datasets/criteo/criteo-attribution-dataset",
-              "4. Criteo AI Lab. *Criteo Sponsored Search Conversion Log Dataset*. "
-              "https://ailab.criteo.com/criteo-sponsored-search-conversion-log-dataset/",
-              "5. Kaplan, E. L., & Meier, P. (1958). Nonparametric Estimation from Incomplete Observations. "
+              "Capturing Delayed Feedback in Conversion Rate Prediction via Elapsed-Time Sampling. *AAAI-21*. "
+              "https://doi.org/10.1609/aaai.v35i5.16587",
+              "3. Dai, S., Zhou, Y., Xu, J., & Wen, J.-R. (2023). Dually Enhanced Delayed Feedback Modeling "
+              "for Streaming Conversion Rate Prediction. *CIKM '23*. https://doi.org/10.1145/3583780.3614856",
+              "4. Wang, Y. et al. (2023). Unbiased Delayed Feedback Label Correction for Conversion Rate Prediction. "
+              "*KDD '23*. https://doi.org/10.1145/3580305.3599536",
+              "5. Liu, Q. et al. (2024). Online Conversion Rate Prediction via Multi-Interval Screening and "
+              "Synthesizing under Delayed Feedback. *AAAI-24*. https://doi.org/10.1609/aaai.v38i8.28726",
+              "6. Yu, L. et al. (2024). Addressing Delayed Feedback in Conversion Rate Prediction: "
+              "A Domain Adaptation Approach. *ICDM '24*. https://doi.org/10.1109/ICDM59182.2024.00115",
+              "7. Li, K. et al. (2026). TWICE: Two-Clock, Two-Window Learning for Long-Horizon Conversion "
+              "Prediction in Online Advertising. *arXiv preprint*. https://doi.org/10.48550/arXiv.2607.25404",
+              "8. Zhang, X. et al. (2026). Follow the TRACE: Exploiting Post-Click Trajectories for Online "
+              "Delayed Conversion Rate Prediction. *SIGIR '26*. https://doi.org/10.1145/3805712.3809862",
+              "9. Kaplan, E. L., & Meier, P. (1958). Nonparametric Estimation from Incomplete Observations. "
               "*JASA*, 53(282), 457–481.",
-              "6. Efron, B., & Tibshirani, R. J. (1993). *An Introduction to the Bootstrap*. "
-              "Chapman & Hall/CRC.（移动块自助法）", ""]
+              "10. Künsch, H. R. (1989). The Jackknife and the Bootstrap for General Stationary Observations. "
+              "*The Annals of Statistics*, 17(3), 1217–1241.",
+              "11. Criteo AI Lab. *Criteo Attribution Modeling for Bidding Dataset*. "
+              "https://huggingface.co/datasets/criteo/criteo-attribution-dataset",
+              "12. Criteo AI Lab. *Criteo Sponsored Search Conversion Log Dataset*. "
+              "https://ailab.criteo.com/criteo-sponsored-search-conversion-log-dataset/", ""]
 
     lines += ["## 附录：文件与复现", "",
               "| 文件 | 内容 |", "|---|---|",
