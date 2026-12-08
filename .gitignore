@@ -3,3 +3,7 @@
 .plot-deps/
 __pycache__/
 data/
+
+.tmp/
+.test-tmp/
+validation/

@@ -1,48 +1,59 @@
-# 延迟转化反馈建模
+# 延迟转化反馈下的在线 CVR 预测方法研究
 
-**数据说明：** 本仓库不含完整 Criteo 数据集。samples/criteo-sample.tsv 仅有 6 条格式样本；见 [样本说明](samples/README.md)。复现真实数据实验，请从原始发布页下载完整数据，再放入 data/。
+基于 Chapelle DFM、DDFM 与 MISS 的对比分析；Vanilla 为朴素基线。研究分支 `research/focused-paper-comparison`，Draft PR #2；不修改或合并 main。
 
-使用 Criteo 真实日志评估 7 天内的转化概率，并提供 14 天时限的合成实验。实现朴素和成熟标签基线、离散时间生存模型、CVR–延迟分解模型，以及固定窗与自适应窗流式回放。
+## 修复后结果
+
+同一评价集：11064 次点击、972 次 30 天内转化，真实 CVR 8.79%。五个固定随机种子，均值 ± 标准差：
+
+| 方法 | AUC ↑ | NLL ↓ | CVR 偏差（百分点） |
+|---|---|---|---|
+| vanilla | 0.5874 ± 0.0139 | 0.3940 ± 0.0077 | -6.95 |
+| chapelle_dfm | 0.6808 ± 0.0075 | 0.2859 ± 0.0023 | +0.06 |
+| ddfm | 0.6984 ± 0.0104 | 0.2782 ± 0.0025 | +1.90 |
+| miss | 0.6774 ± 0.0238 | 0.3051 ± 0.0072 | -3.37 |
+
+DDFM 的 AUC、AP 和 NLL 均值最好；Chapelle 的平均预测最接近真实 CVR。Chapelle 与 MISS 的 AUC 均值差异较小，五种子结果不足以据此宣称稳定优势。标准差重叠不是显著性检验。详见 [实验报告](results/实验报告.md) 与 [一致性检查](results/report_check.csv)。
+
+## 本次方法修复
+
+- **Chapelle-style DFM adaptation**：以事件密度与右删失联合似然同时优化神经 CVR 与正标量 λ，未到达转化不读取未来延迟。按天建模，在 30 天内条件截断；区别于原论文逻辑回归和特征相关非截断指数。
+- **DDFM 重实现**：15 分钟原始记录、实际购买到达的正副本、30 天成熟负副本；历史原始记录保留。CVR 与辅助 tn/dp 使用独立编码器，整个辅助模型在线冻结；官方损失的 z₂ 原式保留，不截断。
+- **MISS paper-based reimplementation**：保留五头和合成器训练逻辑，仅增加冷启动记录。在线开始时成熟池只有 1 条，合成器未训练；30 天头主要通过已到达正例得到训练，成熟负类不足。
+
+## 数据与来源限制
+
+使用现有公开镜像的 `data/raw/criteo_search_sample.csv`，66674 行经规范化去重和清理后得到 33298 点击、2652 转化、89.36 天；约为官方完整数据规模的 0.5%。上游抽样过程、原始镜像 URL 和初次下载日期无可验证记录。**数据来自公开镜像，原始镜像的完整来源链尚无法完全验证。**
+
+2026-12-08 核验当前文件 SHA-256：`9baa3bf1141f5577469f0ac12d6cfd3723bb40eecef4ce41388109cc56f07a6a`。核验日期不是下载日期，哈希也不能证明与官方一致。原始数据不入库。`product_price` 有标签关联，已排除。不是完整官方 6.4GB 数据。
 
 ## 复现
-
-在工作区使用 **Python 3.13** 和 PowerShell 运行一条命令，创建项目虚拟环境、安装锁定依赖、完成两种合成场景并触发边界验收。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1
 ```
 
-当前工作区已缓存 Windows x64 的依赖 wheel。可在无网络时使用已实际验证的命令，从一个新的虚拟环境复现。
+可用现有环境分别执行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Offline -EnvironmentDir .venv-final
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+.venv\Scripts\python.exe -m experiments.run_main --output validation/single --seeds 1
+.venv\Scripts\python.exe -m experiments.run_main --output results --seeds 5
+.venv\Scripts\python.exe -m experiments.build_report
 ```
 
-若依赖已安装，可直接运行 `python -m delayed_feedback --config config.json --output results`。改配置时保证观察窗包含 H，且留出足够的热身、成熟验证及测试时间。单独执行三条边界检查用 `python -m delayed_feedback --check-only`。
+首次需安装 `requirements.txt`，并将上述同一数据文件放在默认路径。`--raw` 可指定相同格式的本地 CSV；无法承诺未知镜像能重新下载。单种子输出单独保存，不覆盖最终五种子结果。
 
-## 文件
+固定 30 天归因、15 分钟等待、MISS 1/7/14/21/30 天窗口、30 天预训练+30 天在线、6 小时批次；种子为 20261208–20261212。四法主网络结构、输入、学习率和主要更新预算一致，但 DDFM 独立辅助编码器额外增加参数及预训练成本。Trainer 名义 200 步按整轮实际执行 198 步，MISS 执行 200 步，沿用旧预算。
 
-| 路径 | 内容 |
-|---|---|
-| `config.json` | 种子、时间窗、漂移区间、历史调参候选 |
-| `delayed_feedback/data.py` | 数据生成器、分批事件流、反馈状态 |
-| `delayed_feedback/models.py` | 四种模型及自适应窗口规则 |
-| `delayed_feedback/replay.py` | 冻结窗口实验、历史调参和逐日回放 |
-| [报告](results/报告.md) | 定义、似然、可识别性、实验结果与局限 |
-| [窗口偏差曲线](results/window_bias.png) · [窗口数值](results/window_bias.csv) | 有符号与绝对偏差、95% 区间及合成真值对照 |
-| [回放总表](results/replay_metrics.csv) · [每日记录](results/replay_daily.csv) · [回放图](results/replay.png) | 固定策略与自适应策略，日期、指标及观察时长 |
-| [验证候选](results/tuning.csv) · [样本概况](results/dataset.csv) · [运行记录](results/run.json) | 历史阈值选择、转化率、执行环境和验收 |
+## 代码和产物
 
-概率与偏差在 CSV 中以 0 到 1 的概率单位记录，图上偏差单位为百分点。`policy` 为固定 W 的天数或 `adaptive`。`replay_daily.csv` 的 `as_of` 是用于当日预测的最后反馈日，`scored_n=0` 表示该日点击还未成熟，评分字段留空。`mean_observed_duration_days` 是建模时已经观察到的反馈时长，`mean_training_age_days` 是相应样本的点击年龄。
+- `delayed_feedback/`：数据、反馈视图、四法、回放、指标与中文图。
+- `tests/`：52 个用例，含联合删失估计、未来信息不变性、DDFM A–F 时序、辅助冻结和 MISS 冷启动。
+- `experiments/`：主实验与报告生成；`pre_repair_metrics.csv` 是提交 474d696 的旧表，仅用于前后对照。
+- `results/`：7 个 CSV、4 张中文 PNG、实验报告；旧实验结果已被重新生成。
+- `results_run.json`：本次运行配置、数据哈希、共享评价掩码检查、各种子的正速率和 MISS 前几批诊断。
 
-## 真实数据实验
+`freshness_hours` 实际为“训练池样本年龄中位数的批次平均值（小时）”。累计池会保留历史样本，DDFM 重复事件还会改变计数，不能据此证明实时性。标签等待字段也只是入口/名义窗口代理，首次入池不等于最终标签已成熟。
 
-真实数据入口使用 [Criteo Attribution Modeling for Bidding Dataset](https://huggingface.co/datasets/criteo/criteo-attribution-dataset)（CC BY-NC-SA 4.0）。请将完整压缩包下载到 `data/criteo_attribution_dataset.tsv.gz`，共 653,015,824 字节，请按发布方提供的 SHA-256 校验。下载完整数据并安装项目依赖后，可运行下列命令。
-
-```powershell
-& .\.venv-final\Scripts\python.exe -m delayed_feedback --criteo .\data\criteo_attribution_dataset.tsv.gz
-```
-
-默认输出到 `results-criteo`。查看 [真实数据报告](results-criteo/报告.md)、[偏差曲线](results-criteo/window_bias.png)、[流式回放](results-criteo/replay.png) 和 [运行记录](results-criteo/run.json)。数据只记录曝光时间，因此在发生点击的曝光上用曝光时间近似点击时间。真实数据使用 7 天标签时限，时间划分和反馈入账规则见报告。
-
-原始合成实验使用程序生成的 synthetic-v1，其中稳定与受控漂移场景用于检验可识别性和偏差收敛速率。
+52 项测试通过；最终五种子×四法全部重跑，CSV、报告、评价集及图片检查见 `report_check.csv`。论文适配边界、冷启动和来源限制均在报告列明。

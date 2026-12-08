@@ -1,0 +1,133 @@
+﻿item,expected,passed
+vanilla.seeds,"[20261208, 20261209, 20261210, 20261211, 20261212]",True
+vanilla.auc_mean,0.5874193734514892,True
+vanilla.auc_std,0.01385110380259108,True
+vanilla.ap_mean,0.11714566001037745,True
+vanilla.ap_std,0.008341747246722996,True
+vanilla.nll_mean,0.39398971711969893,True
+vanilla.nll_std,0.007727527744986479,True
+vanilla.bias_pp_mean,-6.948655904679252,True
+vanilla.bias_pp_std,0.06651315611230132,True
+vanilla.freshness_hours_mean,632.5601261574074,True
+vanilla.freshness_hours_std,0.0,True
+vanilla.mature_share_mean,0.5523346225926073,True
+vanilla.mature_share_std,0.0,True
+vanilla.label_wait_hours_mean,0.25,True
+vanilla.label_wait_hours_std,0.0,True
+vanilla.nll_worst_mean,0.6853333960536755,True
+vanilla.nll_worst_std,0.02647659732570306,True
+vanilla.evaluation,11064,True
+vanilla.20261208.online_count,118,True
+vanilla.20261209.online_count,118,True
+vanilla.20261210.online_count,118,True
+vanilla.20261211.online_count,118,True
+vanilla.20261212.online_count,118,True
+vanilla.report_row,| Vanilla | 0.5874 ± 0.0139 | 0.1171 ± 0.0083 | 0.3940 ± 0.0077 | -6.95 ± 0.07 | 632.56 | 0.25 |,True
+vanilla.before_after,| Vanilla | 0.5874 | 0.5874 | 0.3940 | 0.3940 |,True
+chapelle_dfm.seeds,"[20261208, 20261209, 20261210, 20261211, 20261212]",True
+chapelle_dfm.auc_mean,0.6808105144603801,True
+chapelle_dfm.auc_std,0.007513637375743385,True
+chapelle_dfm.ap_mean,0.18798527277659227,True
+chapelle_dfm.ap_std,0.011720862613957743,True
+chapelle_dfm.nll_mean,0.28591977701115023,True
+chapelle_dfm.nll_std,0.002343882160274554,True
+chapelle_dfm.bias_pp_mean,0.05527757573415171,True
+chapelle_dfm.bias_pp_std,0.17660122014586202,True
+chapelle_dfm.freshness_hours_mean,632.5601261574074,True
+chapelle_dfm.freshness_hours_std,0.0,True
+chapelle_dfm.mature_share_mean,0.5523346225926073,True
+chapelle_dfm.mature_share_std,0.0,True
+chapelle_dfm.label_wait_hours_mean,0.25,True
+chapelle_dfm.label_wait_hours_std,0.0,True
+chapelle_dfm.nll_worst_mean,0.4607466741099377,True
+chapelle_dfm.nll_worst_std,0.010277226995406012,True
+chapelle_dfm.evaluation,11064,True
+chapelle_dfm.20261208.online_count,118,True
+chapelle_dfm.20261209.online_count,118,True
+chapelle_dfm.20261210.online_count,118,True
+chapelle_dfm.20261211.online_count,118,True
+chapelle_dfm.20261212.online_count,118,True
+chapelle_dfm.report_row,| Chapelle DFM | 0.6808 ± 0.0075 | 0.1880 ± 0.0117 | 0.2859 ± 0.0023 | 0.06 ± 0.18 | 632.56 | 0.25 |,True
+chapelle_dfm.before_after,| Chapelle DFM | 0.6804 | 0.6808 | 0.2852 | 0.2859 |,True
+ddfm.seeds,"[20261208, 20261209, 20261210, 20261211, 20261212]",True
+ddfm.auc_mean,0.6983883763205669,True
+ddfm.auc_std,0.01043840567687716,True
+ddfm.ap_mean,0.20376254839586258,True
+ddfm.ap_std,0.013936481004793576,True
+ddfm.nll_mean,0.27815335918958,True
+ddfm.nll_std,0.0025197212507879698,True
+ddfm.bias_pp_mean,1.895405531411852,True
+ddfm.bias_pp_std,0.21595791907934894,True
+ddfm.freshness_hours_mean,764.5334965277779,True
+ddfm.freshness_hours_std,0.0,True
+ddfm.mature_share_mean,0.6977393954787909,True
+ddfm.mature_share_std,0.0,True
+ddfm.label_wait_hours_mean,0.25,True
+ddfm.label_wait_hours_std,0.0,True
+ddfm.nll_worst_mean,0.4301091334939463,True
+ddfm.nll_worst_std,0.012042144414703165,True
+ddfm.evaluation,11064,True
+ddfm.20261208.online_count,118,True
+ddfm.20261209.online_count,118,True
+ddfm.20261210.online_count,118,True
+ddfm.20261211.online_count,118,True
+ddfm.20261212.online_count,118,True
+ddfm.report_row,| DDFM | 0.6984 ± 0.0104 | 0.2038 ± 0.0139 | 0.2782 ± 0.0025 | 1.90 ± 0.22 | 764.53 | 0.25 |,True
+ddfm.before_after,| DDFM | 0.6639 | 0.6984 | 0.2900 | 0.2782 |,True
+miss.seeds,"[20261208, 20261209, 20261210, 20261211, 20261212]",True
+miss.auc_mean,0.6774392665665181,True
+miss.auc_std,0.023756326859668785,True
+miss.ap_mean,0.17758762644011575,True
+miss.ap_std,0.019584237268550242,True
+miss.nll_mean,0.3050569166242642,True
+miss.nll_std,0.007186780306406261,True
+miss.bias_pp_mean,-3.368945552468709,True
+miss.bias_pp_std,1.0409291085216494,True
+miss.freshness_hours_mean,643.6551886574074,True
+miss.freshness_hours_std,0.0,True
+miss.mature_share_mean,0.5602653292347517,True
+miss.mature_share_std,0.0,True
+miss.label_wait_hours_mean,306.32920481062644,True
+miss.label_wait_hours_std,0.0,True
+miss.nll_worst_mean,0.5258162376886922,True
+miss.nll_worst_std,0.01881401906973899,True
+miss.evaluation,11064,True
+miss.20261208.online_count,118,True
+miss.20261209.online_count,118,True
+miss.20261210.online_count,118,True
+miss.20261211.online_count,118,True
+miss.20261212.online_count,118,True
+miss.report_row,| MISS | 0.6774 ± 0.0238 | 0.1776 ± 0.0196 | 0.3051 ± 0.0072 | -3.37 ± 1.04 | 643.66 | 306.33 |,True
+miss.before_after,| MISS | 0.6774 | 0.6774 | 0.3051 | 0.3051 |,True
+coverage.≤1d,| ≤1d | 54.49% |,True
+coverage.≤7d,| ≤7d | 74.43% |,True
+coverage.≤14d,| ≤14d | 85.67% |,True
+coverage.≤21d,| ≤21d | 93.29% |,True
+coverage.≤30d,| ≤30d | 100.00% |,True
+raw_sha256,9baa3bf1141f5577469f0ac12d6cfd3723bb40eecef4ce41388109cc56f07a6a,True
+same_click_ids,True,True
+20261208.rate_positive_finite,0.25613999366760254,True
+20261208.miss_heads_trained,"[51200, 43548, 34718, 23156, 2860]",True
+20261208.miss_synth_cold_start,0,True
+20261209.rate_positive_finite,0.2569772005081177,True
+20261209.miss_heads_trained,"[51200, 43620, 34732, 23148, 2878]",True
+20261209.miss_synth_cold_start,0,True
+20261210.rate_positive_finite,0.2640714645385742,True
+20261210.miss_heads_trained,"[51200, 43524, 34703, 23213, 2907]",True
+20261210.miss_synth_cold_start,0,True
+20261211.rate_positive_finite,0.26451414823532104,True
+20261211.miss_heads_trained,"[51200, 43713, 34776, 23189, 2945]",True
+20261211.miss_synth_cold_start,0,True
+20261212.rate_positive_finite,0.261712908744812,True
+20261212.miss_heads_trained,"[51200, 43539, 34616, 23384, 2846]",True
+20261212.miss_synth_cold_start,0,True
+vanilla.auc_mean.unchanged,0.5874193734514892,True
+vanilla.nll_mean.unchanged,0.39398971711969893,True
+vanilla.bias_pp_mean.unchanged,-6.948655904679252,True
+miss.auc_mean.unchanged,0.6774392665665181,True
+miss.nll_mean.unchanged,0.3050569166242642,True
+miss.bias_pp_mean.unchanged,-3.368945552468709,True
+delay_distribution.png,>10000 bytes,True
+model_comparison.png,>10000 bytes,True
+online_performance.png,>10000 bytes,True
+freshness_comparison.png,>10000 bytes,True

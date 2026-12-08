@@ -1,98 +1,212 @@
+"""Four figures, Chinese axis labels, no decoration that does not inform."""
+
+from __future__ import annotations
+
 import matplotlib
 
 matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 import numpy as np
 
-
-MODELS = {
-    "naive": ("Naive", "#ab4400", "o"),
-    "mature": ("Mature", "#4e5969", "x"),
-    "survival": ("Survival", "#176291", "s"),
-    "decomposition": ("CVR + delay", "#007a63", "D"),
+CJK = ["Microsoft YaHei", "SimHei", "Noto Sans SC", "SimSun"]
+COLORS = {
+    "vanilla": "#8c8c8c",
+    "chapelle_dfm": "#1f6fb4",
+    "ddfm": "#c0392b",
+    "miss": "#e08a1e",
 }
+LABELS = {
+    "vanilla": "Vanilla（朴素基线）",
+    "chapelle_dfm": "Chapelle DFM",
+    "ddfm": "DDFM",
+    "miss": "MISS",
+}
+ORDER = ("vanilla", "chapelle_dfm", "ddfm", "miss")
 
 
-def bias_figure(rows, output, h, source="Synthetic clicks"):
-    scenarios = list(dict.fromkeys(row["scenario"] for row in rows))
-    targets = [("label", "mature labels")]
-    if "truth_bias" in rows[0]:
-        targets.append(("truth", "known CVR"))
-    fig, axes = plt.subplots(len(scenarios), len(targets), squeeze=False,
-                             figsize=(11, 7.5 if len(scenarios) > 1 else 4.5),
-                             layout="constrained", sharex=True, sharey=True)
-    for i, scenario in enumerate(scenarios):
-        for j, (target, name) in enumerate(targets):
-            ax = axes[i, j]
-            ax.axhline(0, linewidth=1, color="#b5bac2", zorder=0)
-            for model, (label, color, marker) in MODELS.items():
-                series = sorted((r for r in rows if r["scenario"] == scenario and r["model"] == model),
-                                key=lambda row: row["w_days"])
-                x = [r["w_days"] for r in series]
-                y, lo, hi = ([100 * r[f"{target}_{key}"] for r in series] for key in ("bias", "lo", "hi"))
-                ax.fill_between(x, lo, hi, color=color, alpha=.10, linewidth=0)
-                ax.plot(x, y, label=label, color=color, marker=marker, markersize=4.5)
-            ax.set_title(f"{scenario.title()} / {name}")
-            ax.grid(axis="y", alpha=.2)
-            ax.set_xticks(x)
-            if j == 0:
-                ax.set_ylabel("Signed CVR bias (pp)")
-            if i == len(scenarios) - 1:
-                ax.set_xlabel("Observation window W (days)")
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside lower center", ncol=4, frameon=False)
-    fig.suptitle(f"{source} | H = {h} days | frozen pre-test models and 95% block intervals")
-    fig.savefig(output, dpi=170)
+def setup() -> None:
+    plt.rcParams.update({
+        "font.family": "sans-serif",
+        "font.sans-serif": CJK + ["DejaVu Sans"],
+        "axes.unicode_minus": False,
+        "figure.dpi": 150,
+        "savefig.dpi": 150,
+        "axes.grid": True,
+        "grid.alpha": 0.25,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "font.size": 10,
+    })
+
+
+def _numeric(rows: list[dict]) -> list[dict]:
+    """CSV rows arrive as strings; cast whatever looks like a number."""
+    clean = []
+    for row in rows:
+        item = {}
+        for key, value in row.items():
+            try:
+                item[key] = float(value)
+            except (TypeError, ValueError):
+                item[key] = value
+        clean.append(item)
+    return clean
+
+
+def delay_figure(rows: list[dict], output) -> None:
+    setup()
+    rows = _numeric(rows)
+    curves = [row for row in rows if row["kind"] == "cumulative_coverage"]
+    hist = [row for row in rows if row["kind"] == "histogram"]
+    summary = {row["bucket"]: float(row["value"]) for row in rows if row["kind"] == "summary"}
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    days = [1, 7, 14, 21, 30]
+    coverage = [100 * float(row["value"]) for row in curves]
+    axes[0].plot(days, coverage, marker="o", color="#1f6fb4")
+    for day, value in zip(days, coverage):
+        axes[0].annotate(f"{value:.1f}%", (day, value), textcoords="offset points",
+                         xytext=(0, 8), ha="center", fontsize=9)
+    axes[0].set_xlabel("点击后时间（天）")
+    axes[0].set_ylabel("累计转化覆盖率（%）")
+    axes[0].set_title("Criteo 转化延迟累计分布")
+    axes[0].set_xticks(days)
+    axes[0].set_ylim(0, 105)
+
+    labels = [row["bucket"].replace("d", "") for row in hist]
+    counts = [row["value"] for row in hist]  # already floats after _numeric
+    positions = np.arange(len(labels))
+    axes[1].bar(positions, counts, color="#5b8db8")
+    axes[1].set_xticks(positions)
+    axes[1].set_xticklabels(labels, rotation=45, ha="right")
+    axes[1].set_xlabel("转化延迟区间（天）")
+    axes[1].set_ylabel("转化数量（次）")
+    axes[1].set_title(
+        f"转化延迟分布（中位数 {summary.get('median_days', float('nan')):.2f} 天，"
+        f"均值 {summary.get('mean_days', float('nan')):.2f} 天）")
+    fig.tight_layout()
+    fig.savefig(output, bbox_inches="tight")
     plt.close(fig)
 
 
-def replay_figure(rows, output, config, source="Synthetic stream replay"):
-    scenarios = list(dict.fromkeys(row["scenario"] for row in rows))
-    fig, axes = plt.subplots(2, len(scenarios), squeeze=False, figsize=(11, 6),
-                             sharex="col", layout="constrained")
-    h = config["horizon_days"]
-    comparison = [("adaptive", "#007a63")]
-    if 5 in config["windows_days"] and h != 5:
-        comparison.append(("5", "#596476"))
-    comparison.append((str(h), "#ab4400"))
-    for j, scenario in enumerate(scenarios):
-        trace = [r for r in rows if r["scenario"] == scenario and r["model"] == "decomposition"
-                 and r["policy"] == "adaptive"]
-        ax, bias_ax = axes[:, j]
-        day = [r["day"] for r in trace]
-        ax.step(day, [r["w_days"] for r in trace], where="post", color="#007a63", label="Selected W")
-        ax.plot(day, [r["mean_observed_duration_days"] for r in trace], color="#176291",
-                label="Observed duration")
-        if scenario == "drift":
-            for start, end in config["drift_periods"]:
-                if start <= day[-1] and end > day[0]:
-                    for panel in (ax, bias_ax):
-                        panel.axvspan(max(day[0], start), min(end, day[-1] + 1),
-                                      color="#debd74", alpha=.23, zorder=0)
-        tail = [r["day"] for r in trace if not r["scored_n"]]
-        if tail:
-            for panel in (ax, bias_ax):
-                panel.axvspan(tail[0], day[-1] + 1, color="#9dabbc", alpha=.18, zorder=0)
-        ax.set_title(scenario.title())
-        ax.set_ylim(0, h + 1)
-        for policy, color in comparison:
-            scored = [r for r in rows if r["scenario"] == scenario and r["model"] == "decomposition"
-                      and r["policy"] == policy and r["scored_n"]]
-            if not scored:
+def metric_figure(summary: list[dict], output) -> None:
+    setup()
+    rows = {row["method"]: row for row in _numeric(summary)}
+    specs = [
+        ("auc", "ROC-AUC（越高越好）", "AUC 对比", 1.0),
+        ("ap", "PR-AUC / AP（越高越好）", "PR-AUC 对比", 1.0),
+        ("nll", "对数损失（越低越好）", "NLL 对比", 1.0),
+        ("bias_pp", "CVR 偏差（百分点，越接近 0 越好）", "CVR 偏差对比", 1.0),
+    ]
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7))
+    for axis, (key, ylabel, title, _) in zip(axes.ravel(), specs):
+        methods = [m for m in ORDER if m in rows]
+        values = [rows[m][f"{key}_mean"] for m in methods]
+        errors = [rows[m][f"{key}_std"] for m in methods]
+        axis.bar(range(len(methods)), values, yerr=errors, capsize=4,
+                 color=[COLORS[m] for m in methods])
+        axis.set_xticks(range(len(methods)))
+        axis.set_xticklabels([LABELS[m] for m in methods], rotation=12)
+        axis.set_ylabel(ylabel)
+        axis.set_title(title)
+        for index, (value, error) in enumerate(zip(values, errors)):
+            anchor = value + error if value >= 0 else value - error
+            axis.annotate(f"{value:.3f}" if key != "bias_pp" else f"{value:+.2f}",
+                          (index, anchor), textcoords="offset points",
+                          xytext=(0, 6 if value >= 0 else -6), ha="center",
+                          va="bottom" if value >= 0 else "top", fontsize=9)
+        low, high = axis.get_ylim()
+        axis.set_ylim(low, high + 0.22 * (high - low))   # room for the labels
+        if key == "bias_pp":
+            axis.axhline(0, color="black", linewidth=0.8)
+    fig.suptitle("四种方法在真实 Criteo 数据上的主指标（随机种子均值与标准差）")
+    fig.tight_layout()
+    fig.savefig(output, bbox_inches="tight")
+    plt.close(fig)
+
+
+def online_figure(curves: list[dict], output) -> None:
+    setup()
+    curves = _numeric(curves)
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4))
+    for key, axis, ylabel, title in (
+        ("nll", axes[0], "对数损失", "在线对数损失随时间变化"),
+        ("bias_pp", axes[1], "CVR 偏差（百分点）", "在线 CVR 偏差随时间变化"),
+    ):
+        for method in ORDER:
+            rows = [row for row in curves if row["method"] == method]
+            if not rows:
                 continue
-            residual = 100 * np.array([r["bias"] for r in scored])
-            k = min(len(residual), config.get("replay_smoothing_days", 5))
-            smoothed = np.convolve(residual, np.ones(k) / k, mode="valid")
-            bias_ax.plot([r["day"] for r in scored[k-1:]], smoothed, color=color,
-                         label="Adaptive" if policy == "adaptive" else f"Fixed W={policy}")
-        bias_ax.axhline(0, color="#b5bac2", linewidth=1, zorder=0)
-        bias_ax.set_xlabel("Click day")
-        if j == 0:
-            ax.set_ylabel("Days")
-            smoothing = config.get("replay_smoothing_days", 5)
-            bias_ax.set_ylabel("Daily bias (pp)" if smoothing == 1 else f"{smoothing}-day mean bias (pp)")
-            ax.legend(frameon=False, loc="upper left")
-            bias_ax.legend(frameon=False, loc="lower right")
-    fig.suptitle(f"{source} | CVR + delay model")
-    fig.savefig(output, dpi=170)
+            by_batch: dict[int, list[float]] = {}
+            for row in rows:
+                by_batch.setdefault(int(row["batch_ts"]), []).append(float(row[key]))
+            stamps = sorted(by_batch)
+            x = np.array([stamp / 86400.0 - 30.0 for stamp in stamps])
+            y = np.array([np.mean(by_batch[stamp]) for stamp in stamps])
+            smooth = np.convolve(y, np.ones(7) / 7.0, mode="valid")
+            axis.plot(x, y, color=COLORS[method], linewidth=0.8, alpha=0.3)
+            axis.plot(x[6:], smooth, label=LABELS[method], color=COLORS[method], linewidth=1.8)
+        axis.set_xlabel("在线时间（天，0 为在线阶段开始）")
+        axis.set_ylabel(ylabel)
+        axis.set_title(title)
+        axis.axvline(0, color="black", linewidth=0.6, linestyle=":")
+    axes[1].axhline(0, color="black", linewidth=0.8)
+    axes[0].legend(fontsize=8, frameon=False, loc="upper right")
+    fig.tight_layout()
+    fig.savefig(output, bbox_inches="tight")
+    plt.close(fig)
+
+
+def freshness_figure(summary: list[dict], output) -> None:
+    """Accuracy against freshness, measured on two different clocks.
+
+    Left: how long a click waits before the method can first train on it.
+    Right: median age of the training pool at each update (nearly identical
+    for all methods, which is itself a result worth showing).
+    """
+    setup()
+    rows = sorted(_numeric(summary), key=lambda row: ORDER.index(row["method"]))
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 4.4))
+
+    axis = axes[0]
+    # Three methods share x = 0.25 h by construction, so their labels are
+    # stacked downwards instead of being written on top of each other.
+    seen: dict[float, int] = {}
+    for row in sorted(rows, key=lambda item: -item["nll_mean"]):
+        method = row["method"]
+        x = row["label_wait_hours_mean"]
+        rank = seen.get(x, 0)
+        seen[x] = rank + 1
+        axis.scatter(x, row["nll_mean"], s=150, color=COLORS[method],
+                     edgecolor="white", linewidth=1.2, zorder=3)
+        axis.annotate(f"{LABELS[method]}（{row['nll_mean']:.3f}）",
+                      (x, row["nll_mean"]), textcoords="offset points",
+                      xytext=(12, -3 - 15 * rank), fontsize=8, va="center",
+                      arrowprops=dict(arrowstyle="-", color=COLORS[method], lw=0.7))
+    axis.set_xscale("log")
+    axis.set_xlim(0.15, 2000)
+    axis.set_xlabel("标签等待代理（小时，对数轴）")
+    axis.set_ylabel("对数损失（越低越好）")
+    axis.set_title("准确性与标签等待时间")
+    axis.set_ylim(min(row["nll_mean"] for row in rows) - 0.05,
+                  max(row["nll_mean"] for row in rows) + 0.02)   # room for stacked labels
+
+    axis = axes[1]
+    methods = [row["method"] for row in rows]
+    ages = [row["freshness_hours_mean"] for row in rows]
+    axis.bar(range(len(methods)), ages, color=[COLORS[m] for m in methods])
+    axis.set_xticks(range(len(methods)))
+    axis.set_xticklabels([LABELS[m] for m in methods], rotation=12)
+    axis.set_ylabel("训练池年龄中位数的批次平均值（小时）")
+    axis.set_title("训练池样本年龄中位数的批次平均值")
+    axis.set_ylim(0, max(ages) * 1.22)   # from zero: equal heights is the point
+    for index, row in enumerate(rows):
+        axis.annotate(f"{row['freshness_hours_mean']:.0f} 小时\nNLL {row['nll_mean']:.3f}",
+                      (index, row["freshness_hours_mean"]), textcoords="offset points",
+                      xytext=(0, 4), ha="center", fontsize=8)
+
+    fig.suptitle("准确性与反馈新鲜度的权衡")
+    fig.tight_layout()
+    fig.savefig(output, bbox_inches="tight")
     plt.close(fig)
