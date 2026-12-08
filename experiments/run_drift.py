@@ -12,7 +12,7 @@ from delayed_feedback.replay import replay
 
 from .common import ROOT, load_config, scenario_config, write_csv
 
-MODELS = ("naive", "mature", "survival", "decomposition", "esdfm_weighted", "chapelle_exp")
+MODELS = ("naive", "mature", "survival", "decomposition", "esdfm_weighted", "chapelle_exp", "ulc_group", "ddfm_group")
 
 
 def rolling_bias(daily, model="decomposition", policy="adaptive", size=7):
