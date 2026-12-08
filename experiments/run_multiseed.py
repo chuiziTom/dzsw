@@ -17,7 +17,7 @@ from delayed_feedback.replay import replay
 
 from .common import ROOT, load_config, scenario_config, write_csv
 
-MODELS = ("naive", "mature", "survival", "decomposition", "esdfm_weighted", "chapelle_exp")
+MODELS = ("naive", "mature", "survival", "decomposition", "esdfm_weighted", "chapelle_exp", "ulc_group", "ddfm_group")
 RESULT_METRICS = ("log_loss", "bias", "abs_bias", "ece_10", "pr_auc_ap",
                   "mean_prediction", "mean_w_days", "bias_vs_truth")
 BIAS_METRICS = ("label_bias", "label_abs", "truth_bias", "truth_abs")
