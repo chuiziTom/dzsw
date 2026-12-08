@@ -52,7 +52,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Suite -Offl
 | CVR–Delay Decomposition | ``p·G(W)`` 矩估计 + 借成熟队列的延迟 CDF | 等价于 Chapelle 的分解式 |
 | Chapelle Exponential | 截断指数 `g(d)`，λ 在**成熟锚点**上剖面拟合 | 复现 Chapelle (2014) 的参数族与似然，不是全文复现；窗口很小时 λ 与 ``p`` 不可分辨，`identifiability.csv` 给出剖面似然的平坦度量化 |
 | ES-DFM Weighted | 去重后的重要性权重 ``w(1)=1/G(ã)``、``w(0)=prn``，不动点求解 | 复现 Yang et al. (AAAI-21) 的**重加权机制**；论文的重复正样本插入、三个神经网络头未实现，故不称“复现论文模型” |
-| Proposed | 按当前流量构成加权的覆盖率 ``Ĝ(W)=Σ_g n_g p_g G_g(W)/Σ_g n_g p_g``（延迟 PMF 与组 CVR 两级收缩）+ 冻结阈值的自适应窗口 | 本作业的创新点 |
+| ULC Group | 反事实截止时间标签 + 组×年龄假负例校正表 | Wang et al. (KDD-23) 的反事实标签校正机制的表格化近似；不含原论文神经网络和嵌入迁移 |
+| DDFM Group | 新观测流 + 延迟正例/成熟负例重复流，估计两个软标签权重并融合 | Dai et al. (CIKM-23) 双估计器机制的分组表近似；不含原论文共享底层神经网络 |
+| Proposed | 按当前流量构成加权的覆盖率 ``Ĝ(W)=Σ_g n_g p_g G_g(W)/Σ_g n_g p_g``（延迟 PMF 与组 CVR 两级收缩）+ 冻结阈值的自适应窗口 | 本作业的轻量级窗口策略改进；不主张为首创延迟分解算法 |
+
+## 近年方法补充（2022–2026）
+
+本次扩展将两篇 2023 年直接相关论文纳入实验对照：
+
+- **ULC (KDD 2023)**：反事实截止时间标签校正，新增 `ulc_group`。
+- **DDFM (CIKM 2023)**：新观测流与重复反馈流的双估计机制，新增 `ddfm_group`。
+
+二者均为六组表格预测器上的机制级近似，不是原论文神经网络完整复现。
+
+另将 MISS (AAAI 2024)、DelayAdapter (ICDM 2024)、TWICE (2026 arXiv) 和 TRACE (SIGIR 2026) 纳入相关工作讨论。MISS 的多区间筛选与合成器、DelayAdapter 的域适应、TWICE 的双时钟条件似然、TRACE 的点击后行为轨迹，均代表近年研究方向；但当前项目缺少相应模型结构或行为序列，故不把它们冒充为已完成实验。
+
+## 近年参考文献
+
+- Dai et al. (2023), Dually Enhanced Delayed Feedback Modeling for Streaming Conversion Rate Prediction, CIKM 2023. https://doi.org/10.1145/3583780.3614856
+- Wang et al. (2023), Unbiased Delayed Feedback Label Correction for Conversion Rate Prediction, KDD 2023. https://doi.org/10.1145/3580305.3599536
+- Liu et al. (2024), Online Conversion Rate Prediction via Multi-Interval Screening and Synthesizing under Delayed Feedback, AAAI 2024. https://doi.org/10.1609/aaai.v38i8.28726
+- Yu et al. (2024), Addressing Delayed Feedback in Conversion Rate Prediction: A Domain Adaptation Approach, ICDM 2024. https://doi.org/10.1109/ICDM59182.2024.00115
+- Li et al. (2026), TWICE: Two-Clock, Two-Window Learning for Long-Horizon Conversion Prediction in Online Advertising, arXiv:2607.25404. https://doi.org/10.48550/arXiv.2607.25404
+- Zhang et al. (2026), Follow the TRACE: Exploiting Post-Click Trajectories for Online Delayed Conversion Rate Prediction, SIGIR 2026. https://doi.org/10.1145/3805712.3809862
 
 ## 主要结论（seed 20261115）
 
