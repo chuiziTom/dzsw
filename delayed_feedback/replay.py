@@ -10,7 +10,7 @@ from .models import (
     fit_mature,
 )
 
-BASE_MODELS = ("naive", "survival", "decomposition", "chapelle_exp", "esdfm_weighted")
+BASE_MODELS = ("naive", "survival", "decomposition", "chapelle_exp", "esdfm_weighted", "ulc_group", "ddfm_group")
 VARIANT_MODELS = {
     "local": "decomposition_local",
     "pooled_delay": "decomposition_pooled_delay",
@@ -61,7 +61,11 @@ def replay(clicks, config, variants=(), wait_penalty=None):
 
     for t, (batch, sales, sale_indices) in enumerate(clicks.events(horizon)):
         if t >= validation:
-            models = DelayedModels(history, lookback)
+            models = DelayedModels(
+                history, lookback,
+                ulc_counterfactual_days=config.get("ulc_counterfactual_days"),
+                ddfm_alpha=config.get("ddfm_alpha", 0.5),
+            )
             by_window = {window: models.fit(window, variants) for window in windows}
             mature = fit_mature(history, lookback)
             fractions = coverage(history, lookback, windows)
