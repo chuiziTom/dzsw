@@ -10,6 +10,8 @@
   "drift_periods": [[78, 113], [143, 194]],
   "coverage_thresholds": [0.55, 0.70, 0.82, 0.92, 0.98],
   "wait_penalty_per_day": 0.0004,
+  "ulc_counterfactual_days": 14,
+  "ddfm_alpha": 0.5,
   "bootstrap_draws": 1000,
   "bootstrap_block_days": 5
 }

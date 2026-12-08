@@ -21,124 +21,194 @@ def window_range(values):
     return "、".join(map(str, values))
 
 
-METHOD = r"""# 延迟转化反馈建模
+def num(value, digits=6):
+    if value is None:
+        return "–"
+    return f"{value:.{digits}f}"
 
-## 问题与数据
 
-目标是在点击时估计 p(x) = P(T ≤ H | X = x)。业务时限 H 定义标签，训练观察窗 W 限制能使用的反馈。点击后第 7 天才下单，若 H = 14、W = 3，该点击在 H 内是正例。点击后第 3 天仍未转化，朴素模型把它暂作负例，延迟模型把它记为在第 3 天右删失。即使第 7 天转化已到达，按 W = 3 构造的训练视图也看不到这条反馈。若 W ≥ 7，反馈在第 7 天批次入账后可用。
+METHOD = r"""# 延迟转化反馈建模：从右删失样本到自适应观察窗口
 
-**来源核查。** Criteo Sponsored Search 官方数据逐行对应点击，有 `click_timestamp`、`Sale` 和 `time_delay_for_conversion`，官方描述覆盖 90 天点击、30 天销售归因。若获取该档，可直接用每行的归因结果和点击时间加延迟定位转化。官方短链和归档直连均未返回可用文件，后者在本地无法解析。Criteo 的 Hugging Face Attribution 是另一版本，数据卡可查到 `timestamp`、`click` 和 `conversion_timestamp`，本地连接超时。ES-DFM 作者提供的 60 天 conversion logs 镜像本地连接也超时。本次全部图表、指标、验证与拟合来自 **synthetic-v1**。[Sponsored Search 官方数据说明](https://ailab.criteo.com/criteo-sponsored-search-conversion-log-dataset/) · [Criteo Attribution 数据卡](https://huggingface.co/datasets/criteo/criteo-attribution-dataset) · [ES-DFM 作者镜像说明](https://github.com/ThyrixYang/es_dfm)
+## 1. 研究背景
 
-合成数据以日为单位。每个点击有唯一行索引，最多关联一笔转化，反馈时间等于点击日加延迟。六档分组是四种模型共享的唯一点击时特征。稳定场景的组分布、组内 CVR 和条件延迟恒定。漂移场景同时改变三者，条件延迟增加从第 6 天开始的慢成分。正例的延迟从截断到 H 的离散分布抽样，生成器保存每个点击的真实概率。时间跨度允许保留独立的热身、验证及成熟测试队列，选择 H = 14 天可以覆盖第 7 天反馈。尾部点击即使正反馈已经可见，也只有观察满 H 后才能进入成熟评分。
+在展示广告与电商推荐中，CVR 模型在**点击发生的那一刻**就要给出 ``p(x) = P(T <= H | x)``，其中 ``T`` 是点击到转化的延迟（天），``H`` 是业务定义的归因时限。训练数据却是**流式到达**的：一次点击在第 1 天只有一个"尚未转化"的标记，真正的转化可能在第 3、7 甚至第 20 天到达。如果把"当下未转化"直接当成负例，训练标签就系统性地偏向负类，模型低估 CVR；如果一直等到每个样本都成熟，模型又会错过最新的流量结构。这个"标签准确性 vs 模型新鲜度"的取舍，是延迟反馈问题的核心。
 
-## 目标函数与可识别性
+本项目的科学问题可以拆成五个可检验的子问题：
 
-令 a = min(W, 当时年龄)，d 为已观测到的转化延迟。各分组独立估计。朴素基线对近期点击队列中截至 a 可见的事件做 Bernoulli 拟合，成熟基线在最近完整观察过 H 的点击上拟合二元标签。两者使用半计数平滑。在同一稳定分组中，年龄 a 的观测正例概率为 p·G(a)，当作 H 内转化率会低估 p·[1 − G(a)]。混合年龄时对 G(a) 按训练样本加权。
+1. 未观察到转化的样本在什么条件下是**真负例**，在什么条件下只是**右删失**？
+2. 朴素处理低估 CVR 的幅度如何随观察窗口 ``W`` 变化，收敛速率是多少？
+3. 生存分析与"强度—延迟分解"两种写法在什么条件下给出同一估计？
+4. 流量结构或延迟分布发生漂移时，如何用**已成熟的历史**自适应选择观察窗口，同时不使用未来信息？
+5. 在线流式反馈下，一个"先预测、后接收反馈"的回放能否正确处理迟到的转化？
 
-**本项目推导。** 离散生存模型的条件风险为 hⱼ = P(T = j | T ≥ j, x)，令 S(0) = 1，S(k) 是第 1 天到第 k 天各项 (1 − hⱼ) 的乘积。事件贡献为 S(d−1)·h_d，右删失贡献为 S(a)。最大化风险集上的事件和未事件对数似然，组日风险用半计数平滑。近期队列缺少某一年龄风险集时，从与近期队列不重叠的旧成熟点击借用该年龄风险。CVR 为 1 − S(H)。
+## 2. 问题定义
 
-分解模型以 p = P(T ≤ H | x) 和 g(d) = P(T = d | T ≤ H, x) 表示同一分布，G(a) 为第 1 天至第 a 天的 g(d) 之和。事件贡献为 p·g(d)，右删失贡献为 1 − p·G(a)。先用旧成熟点击的正例估计每组 g 并逐日平滑，再固定 G，对近期队列最大化下式。
+对一次点击 ``x``，记潜在延迟 ``T``（天），标签时限 ``H``。真实标签为 ``y = 1{T <= H}``，目标量 ``p(x) = P(y = 1 | x)``。训练时只允许使用点击后 ``W`` 天内的反馈，``W <= H``。点击在训练时刻的"年龄"为 ``a``，实际可用年龄 ``a~ = min(a, W)``。
 
-    Σ_事件 log[p·g(d)] + Σ_删失 log[1 − p·G(a)] + ½ log[p(1 − p)]
+定义三个量：
 
-最后一项用于平滑。两种写法通过 S(k) = 1 − p·G(k)、h_d = p·g(d) / [1 − p·G(d−1)] 等价。有限样本实现因历史借用规则、平滑和队列差异而可给出不同估计。
+- 事件指示 ``y~ = 1{T <= a~}``：在观察窗内确实看到了转化；
+- 延迟分布 ``g(d) = P(T = d | T <= H, x)``，累计 ``G(k) = sum_{d<=k} g(d)``；
+- 覆盖率 ``G(a~)``：一次会在 ``H`` 内转化的点击，其转化在 ``a~`` 天内可见的概率。
 
-在给定特征和适当的时间条件后，删失与潜在延迟独立，且各年龄到 H 都有足够风险集覆盖时，可用生存曲线识别 p。若同一目标人群的 G 可从成熟数据学习并迁移，短窗下只要有正概率观察到 G(a) > 0 的年龄，也可利用 p·G(a) 识别 p。若只有短窗且延迟分布未知，观测仅识别窗内各日转化概率及总和 p·G(W)。多个 p 和尾部分布可以产生同样数据。G(a) 很小则有效正例少，估计方差和延迟分布误差的影响增大。漂移会让年龄与队列状态相关，破坏历史尾部风险或延迟分布的迁移假设。成熟标签也反映较旧队列，估计当前组内 CVR 会有滞后。
+于是
 
-**论文结论及范围。** Chapelle（2014）使用 CVR 和指数延迟的联合观测似然。Yang 等（2021）的 ES-DFM 从经过时间采样后再接收迟到正例的训练分布出发，学习延迟正例和真实负例的概率，用重要性权重近似理想二元损失。论文的无偏性结论依赖理想权重。这里的分解是有限 (H) 下的分类延迟分布和删失似然实现，未执行 ES-DFM 的重复正例、重要性加权或神经网络实验。[Chapelle 2014 原论文](https://doi.org/10.1145/2623330.2623634) · [Yang 等 2021 原论文](https://ojs.aaai.org/index.php/AAAI/article/view/16587)
+    P(y~ = 1 | x) = p(x) * G(a~),      P(y~ = 0 | x) = 1 - p(x) * G(a~).
+
+**可识别性。** 若只用一个固定年龄 ``a~``，上式只识别乘积 ``p * G(a~)``，``p`` 与尾部延迟不可分辨。当同一人群存在多个年龄 ``a~ = 1..W`` 且 ``G`` 已知或可从成熟数据迁移时，``p`` 才可识别。这正是本项目所有方法的分水岭：**能否、以及如何获得 ``G``**。
+
+## 3. 数学推导
+
+### 3.1 右删失似然
+
+一次点击的对数似然（``g`` 已知时不依赖 ``g`` 的具体形式）：
+
+    L(p) = sum_{events} log[ p * g(d) ] + sum_{censored} log[ 1 - p * G(a~) ].
+
+对 ``p`` 求导并令其为零：
+
+    score(p) = sum_{events} 1/p - sum_{censored} G(a~) / [1 - p G(a~)] = 0.
+
+``score`` 在 ``p`` 上严格递减（``events >= 1`` 时二阶导为负），所以二分法可精确求解，本项目即如此实现。**注意**：把所有"未转化"都当成负例，等价于用 ``events / n`` 当 ``p``，而它的期望是 ``p * E[G(a~)]``，因此朴素估计的偏差为
+
+    Bias_naive = p * (E[G(a~)] - 1) = -p * (1 - E[G(a~)]),
+
+恒为负，且 ``E[G(a~)]`` 随 ``W`` 增大而增大，故 ``|Bias|`` 随 ``W`` 单调收缩——这是第 7 节实证曲线的理论骨架。
+
+### 3.2 生存分析与分解的等价条件
+
+离散时间生存模型用条件风险 ``h_d = P(T = d | T >= d, x)``，生存函数 ``S(k) = prod_{d<=k} (1 - h_d)``。事件贡献 ``S(d-1) h_d``，右删失贡献 ``S(a~)``。
+
+分解模型用 ``(p, g)`` 参数化同一分布。两者逐点相等当且仅当
+
+    S(k) = 1 - p * G(k),      h_d = p * g(d) / [1 - p * G(d-1)].
+
+也就是说：**生存模型是分解模型在"用非参数风险代替参数化延迟"时的重参数化**。有限样本下二者仍会分歧，来源有四：(i) 尾部风险 ``d > W`` 无数据，生存模型必须外推（本项目从更旧的成熟队列借用 ``h_d``），(ii) ``g`` 的平滑方式不同，(iii) 分解模型固定 ``g`` 后只估计 ``p``，方差更小，(iv) 队列不同。本项目把这一分歧做成可测量对象，而不是假设它为零。
+
+### 3.3 有限窗指数延迟（Chapelle 型）
+
+设 ``T | T <= H ~ TruncExp(l)``，即 ``g(d) = (e^{-l(d-1)} - e^{-ld}) / (1 - e^{-lH})``，累计为 ``G(k) = (1 - e^{-lk}) / (1 - e^{-lH})``。Chapelle (2014) 对 ``(p, l)`` 做联合极大似然。
+
+**本项目的关键判断。** 当 ``W`` 很小（例如 ``W = 1``）时，``(p, l)`` 只能通过乘积 ``p * G(1)`` 识别，联合似然在 ``l`` 方向上是平的，估计结果由 ``p`` 的弱先验与参数边界决定。我们在 `identifiability.csv` 中量化了这一点（见 9.3）：窗口很小时 λ 的剖面似然在整条网格上几乎不变，联合 MLE 退化到与朴素估计接近的数值，只有 ``W`` 足够大之后剖面才出现真正的峰值。因此本项目的主对照 `chapelle_exp` **从成熟历史估计指数速率 ``l``，再用删失似然估计 ``p``**，这与"从历史借用延迟形状"的分解模型保持同一信息假设，从而把比较对象隔离为"参数化延迟 vs 非参数延迟"。联合 MLE 仍以 `chapelle_joint` 保留，仅用于展示不可识别性，**不参与主排名**。
+
+### 3.4 分组加权的自适应窗口（本项目的改进）
+
+历史延迟覆盖率的朴素做法是池化：
+
+    G_pooled(W) = sum_g e_g(<=W) / sum_g e_g
+
+它假设当前流量结构与历史一致。若各组 CVR 与延迟不同而流量结构变化，池化覆盖率会系统性偏离当前点击的真实覆盖。改进写法按**当前流量结构加权**：
+
+    G_hat(W) = sum_g n_g^recent * p_g^hat * G_g(W) / sum_g n_g^recent * p_g^hat,
+
+其中 ``n_g^recent`` 是近期窗口内第 ``g`` 组的点击数（点击时即可知，无未来信息），``p_g^hat`` 与 ``G_g`` 来自已成熟队列。``p_g`` 作为权重是必要的：覆盖率是"转化事件"的覆盖比例，而各组的转化密度不同。
+
+小样本稳定性通过两层收缩实现：
+
+    G_g = (e_g + k_d * G_pooled) / (n_g + k_d),   k_d = 20 伪转化
+    p_g = (e_g^H + k_p * p_pooled) / (n_g^mature + k_p),  k_p = 50 伪点击
+
+窗口策略：在候选窗 ``W in {1,2,3,5,7,10,13,14}`` 中选**达到覆盖阈值 ``t`` 的最短窗**。阈值 ``t`` 由历史验证集选择，目标为
+
+    min_t  LogLoss_val(t) + c * mean(W_val(t)),   c = 0.0004 / 天
+
+``c`` 把"多等一天"折算成对数损失的等价代价，对应第 6 节消融 6。阈值在测试开始日一次性冻结，之后每个测试日只用已成熟历史重新计算覆盖率与 ``W``，因此窗口会随漂移调整，但永远不读未来。
+
+### 3.5 ES-DFM 的重要性加权与本项目的化简
+
+Yang 等 (2021) 的 ES-DFM 在 elapsed-time sampling 分布 ``q`` 下训练：点击到达时先作为负例入账，转化迟到时再**插入一条正例副本**。于是
+
+    q(y=1) = p / (1 + pdp),   q(y=0) = (p0 + pdp) / (1 + pdp),   pdp = p * (1 - G(e)),
+
+重要性权重为 ``w(1) = 1 + pdp``、``w(0) = prn = p0 / (p0 + pdp)``，即"提升真正例、压低观测负例"，用两个辅助分类器 ``f_dp``、``f_rn`` 估计。本项目的数据流是**一行一点击、不插入副本**，此时与上式等价的无偏权重对为
+
+    w(1) = 1 / G(a~),        w(0) = prn = (1 - p) / (1 - p G(a~)),
+
+因为非副本分布下 ``q'(1) = p G(a~)``、``q'(0) = 1 - p G(a~)``，直接要求 ``q'(1) w(1) = p``、``q'(0) w(0) = 1 - p`` 即得上式。``prn`` 恰是"观察到未转化"条件下的真负例后验，与原论文的 ``prn`` 同名同义。
+
+本项目的 `esdfm_weighted` 因此是**同一重要性加权机制在表格型分组预测器上的实现**：延迟 CDF 从成熟历史获得，``p`` 由加权对数损失的定点迭代求解（初值取朴素估计）。它**不是**原论文的三头神经网络 + 时间分布采样设计的复现，报告与表格中一律如此标注。
+
+## 4. 右删失机制与数据边界
+
+合成数据以"日"为最小单位：
+
+- 反馈时间 = 点击日 + 延迟日；第 ``d`` 天的转化在**第 ``d`` 天批次**入账，因此回放在第 ``t`` 天先预测、再 ``ingest(t)``。
+- 未转化点击的延迟标记为 ``H + 1``，永远不会进入任何观察窗。
+- 训练视图由 ``W`` 截断：``visible = sales * 1{d <= min(age, W)}``，即使真实转化已到达，``d > W`` 的反馈在该视图内也不可见。这正是"按时限观察"的建模假设，而非"数据缺失"。
+- 尾部点击（``day + H > last_day``）即使正反馈已到达，也不进入成熟评分集，只参与回放。
+
+三个边界由 `checks.verify_boundaries()` 用手工构造的事件流锁定：反馈只在到达后可 见、迟到反馈在 ``W`` 处右删失、正例已可见但未满 ``H`` 时仍被排除。
+
+## 5. 方法清单
+
+| 方法 | 使用的信息 | 处理删失的方式 |
+|---|---|---|
+| `naive` | 窗内事件 | 不处理，未转化即负例 |
+| `mature` | 已满 ``H`` 的队列 | 只训练成熟样本，估计陈旧 |
+| `chapelle_exp` | 窗内事件 + 历史指数延迟 | 删失似然，参数化 ``G`` |
+| `survival` | 窗内风险集 | 离散风险的非参数估计 + 尾部借用 |
+| `decomposition` | 窗内事件 + 历史分组延迟 | 删失似然，非参数 ``G`` |
+| `esdfm_weighted` | 同上 | ES-DFM (2021) 重要性加权机制的表格化简化实现 |
+| `ulc_group` | 反事实截止时间构造的假负例标签 + 组×年龄校正表 | ULC (KDD 2023) 的反事实标签校正机制；不是原论文神经网络完整复现 |
+| `ddfm_group` | 新观测流 + 延迟正例/成熟负例重复流 | DDFM (CIKM 2023) 双无偏估计机制的分组表近似；不是原论文共享底层网络复现 |
+| `proposed` | 当前流量结构加权覆盖率 + 自适应 ``W`` | 本作业的轻量级窗口策略改进，不主张为首创延迟分解算法 |
+
+## 5.1 近年研究与本项目的范围
+
+近年直接相关工作已不止 Chapelle (2014) 与 ES-DFM (2021)：
+
+- **ULC (KDD 2023)**：通过反事实截止时间构造标签校正训练集，学习当前观测负例中未来正例的概率。本项目新增 `ulc_group`，在六组数据上以组×年龄查找表近似辅助标签校正器。
+- **DDFM (CIKM 2023)**：将新观测数据与重复的延迟正例/成熟负例分开，构造两个无偏估计并以系数融合。本项目新增 `ddfm_group`，用成熟队列估计潜变量，在分组层面实现双流软标签估计。
+- **MISS (AAAI 2024)**：多观察区间筛选与合成模型，适合多窗口 CVR 学习；但其完整实现需要多头网络和合成器，当前项目没有可直接复用的官方实现，因此不伪称复现。
+- **DelayAdapter (ICDM 2024)**：把延迟反馈适应到近期数据分布，依赖特征表示和域适应结构；六组表格模型不足以公平复现。
+- **TWICE (2026, arXiv 预印本)**：双时钟、双窗口联合利用点击到达与转化到达信息。它与本项目的队列加权延迟覆盖率有概念联系，但加入了转化时钟条件似然；本项目不把两者混为一谈。
+- **TRACE (SIGIR 2026)**：利用点击后的行为轨迹估计延迟转化；当前数据没有 post-click 行为序列，故不纳入实验。
+
+因此，本次实验升级重点是新增 ULC 与 DDFM 的**机制级分组基线**。两者均明确标注为简化实现，不与原论文的完整神经网络结果作数值等价声明。
+
+## 6. 消融设计
+
+| 实验 | 去掉的组件 | 对照 |
+|---|---|---|
+| A1 | 延迟分布校正 | `naive` vs `decomposition`（同 ``W``） |
+| A2 | 全部成熟历史 | `decomposition_windowed`（只用窗内可见事件估计 ``G``） |
+| A2b | 与近期队列不重叠的旧成熟队列 | `decomposition_local`（用近期队列的成熟部分估计 ``G``） |
+| A3 | 分组延迟分布 | `decomposition_pooled_delay`（各组共享池化 ``G``） |
+| A4 | 当前流量结构加权 | `adaptive_pooled`（覆盖率池化，同阈值选择） |
+| A5 | 自适应窗口 | 固定 ``W = H`` |
+| A6 | 等待成本惩罚 | ``c = 0`` 时的阈值选择 |
 """
 
 
 def write_report(path, sections, manifest):
+    """Compact report for a single run (kept for the legacy CLI entry points)."""
     config = manifest["config"]
     h = config["horizon_days"]
-    lines = [METHOD, "## 实验设置与结果", "",
-             f"运行种子为 {config['seed']}，固定 H = {h} 天，"
-             f"比较 W 为 {window_range(config['windows_days'])} 天。"
-             f"近期训练取过去 {config['lookback_days']} 个已入账点击日。"
-             f"漂移区间（左闭右开）为 {config['drift_periods']}。", "",
-             "| 场景 | 生成点击 | 成熟点击 | 成熟 CVR | 测试日 | 测试点击 | 测试转化 | 测试 CVR | 已知测试 CVR | 排除尾部 |",
-             "|---|---:|---:|---:|---|---:|---:|---:|---:|---:|"]
+    lines = [METHOD, "## 8. 本次运行", "",
+             f"运行种子 {config['seed']}，固定 H = {h} 天，候选窗口 "
+             f"{window_range(config['windows_days'])} 天，近期训练取过去 "
+             f"{config['lookback_days']} 个已入账点击日。", "",
+             "| 场景 | 生成点击 | 成熟 CVR | 测试点击 | 测试转化 | 测试 CVR | 已知测试 CVR |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
     for row in sections["dataset"]:
-        lines.append(f"| {row['scenario']} | {row['total_clicks']:,} | {row['mature_clicks']:,} "
-                     f"| {pct(row['mature_cvr'])} | {row['first_test_day']}–{row['last_test_day']} "
+        lines.append(f"| {row['scenario']} | {row['total_clicks']:,} | {pct(row['mature_cvr'])} "
                      f"| {row['test_clicks']:,} | {row['test_positives']:,} | {pct(row['test_cvr'])} "
-                     f"| {pct(row['test_true_cvr'])} | {row['test_tail_excluded']:,} |")
-
-    lines += ["", "### 观察窗实验", "",
-              "在首个测试日预测前冻结模型，使用与回放相同的成熟测试点击评分。偏差为平均预测减去成熟标签转化率。"
-              f"对连续评估日做 {config['bootstrap_draws']:,} 次配对移动块重采样，"
-              f"块长 {config['bootstrap_block_days']} 天。95% 区间刻画给定模型下的测试抽样波动，"
-              "未包含训练和调参波动。漂移时区间描述该测试混合期，不能当作对任意漂移过程的覆盖率保证。"
-              "绝对偏差区间由有符号区间按绝对值映射。近期队列混有还未满 H 的点击，因此 W = H 时朴素法仍会把一些迟到正例当成负例。", "",
-              "![窗口偏差曲线](window_bias.png)", "",
-              "| 场景 | 模型 | W（天） | 标签偏差（百分点） | 95% 区间 | 绝对偏差 | 对已知真值偏差 |",
-              "|---|---|---:|---:|---|---:|---:|"]
+                     f"| {pct(row['test_true_cvr'])} |")
+    lines += ["", "![窗口偏差曲线](window_bias.png)", "",
+              "| 场景 | 模型 | W | 标签偏差（pp） | 95% 区间 |",
+              "|---|---|---:|---:|---|"]
     displayed = {min(config["windows_days"]), h}
-    for r in sections["window_bias"]:
-        if r["w_days"] in displayed:
-            lines.append(f"| {r['scenario']} | {r['model']} | {r['w_days']} | {pp(r['label_bias'])} "
-                         f"| [{pp(r['label_lo'])}, {pp(r['label_hi'])}] | {100*r['label_abs']:.3f} "
-                         f"| {pp(r['truth_bias'])} |")
-    short_w = min(config["windows_days"])
-    short_decomp = {r["scenario"]: r for r in sections["window_bias"]
-                    if r["model"] == "decomposition" and r["w_days"] == short_w}
-    lines += ["", f"最短窗 W = {short_w} 天时，分解模型在稳定场景的标签偏差为 "
-              f"{pp(short_decomp['stable']['label_bias'])} 个百分点，在漂移场景为 "
-              f"{pp(short_decomp['drift']['label_bias'])} 个百分点。"
-              "冻结时模型的旧延迟队列跨越历史漂移期，近期训练队列来自不同的日期组合。"
-              "因此可见正例占比与旧延迟分布给出的比例可能不匹配。"]
-    decay = manifest["decay"]
-    if decay:
-        lines += ["", f"稳定场景朴素基线在 W = {window_range(decay['w_days'])} 天时，"
-                  "对已知真值的偏差均为负，其绝对值单调下降。拟合 `log(绝对偏差) ~ W`，"
-                  f"斜率为 {decay['slope']:.3f}/天，R² = {decay['r2']:.3f}，"
-                  f"对应偏差量级每天乘以 {decay['daily_multiplier']:.3f}。"
-                  "这是给定生成过程和拟合区间内的经验速率。靠近 H 有截断效应，且长期漂移会让成熟后仍有预测偏差。"]
-    else:
-        lines += ["", "当前运行的朴素基线对已知真值的偏差未在预设区间内同时满足符号稳定和绝对值单调下降，"
-                  "因此未报告经验速率。"]
-
-    last_val = config["test_start"] - h - 1
-    lines += ["", "### 流式回放", "",
-              "每天先用截至前一天的模型状态预测当日点击，再接收入账的点击与转化。"
-              "离线用成熟测试标签统一评分。PR-AUC 采用按得分并列分组的 Average Precision（AP），"
-              "ECE 使用 10 个等宽概率箱。实际反馈观察时长对已观测正例取到达延迟，"
-              "对仍未发生可见转化的点击取截至训练时的删失年龄。", "",
-              f"自适应用最近成熟队列估计各 W 可捕获的正例比例，选达到阈值的最短 W。"
-              f"点击日 {config['validation_start']}–{last_val} 的历史验证样本在测试启动前已成熟。"
-              f"最小化验证 Log Loss + {config['wait_penalty_per_day']} × 平均 W，冻结阈值后只用历史反馈更新 W。"
-              "W 可以改变随后模型对已有队列的观察上限，实际反馈到达时间由生成流决定。", "",
-              "![回放窗口与偏差](replay.png)", "",
-              "黄色背景为测试中发生生成机制变更的时段，灰色背景为未满 H 的测试尾部。"
-              "总偏差可能因漂移前后误差异号而抵消，应与每日曲线、ECE 和 Log Loss 一并查看。", "",
-              "| 场景 | 模型 | W 策略 | Log Loss | PR-AUC（AP） | ECE | 偏差（百分点） | 平均 W | 平均观察时长（天） |",
-              "|---|---|---|---:|---:|---:|---:|---:|---:|"]
-    for r in sections["replay_metrics"]:
-        if r["policy"] not in {"adaptive", "5", str(h)}:
+    for row in sections["window_bias"]:
+        if row["w_days"] in displayed:
+            lines.append(f"| {row['scenario']} | {row['model']} | {row['w_days']} "
+                         f"| {pp(row['label_bias'])} | [{pp(row['label_lo'])}, {pp(row['label_hi'])}] |")
+    lines += ["", "![回放](replay.png)", "",
+              "| 场景 | 模型 | 策略 | Log Loss | AP | ECE | 偏差（pp） | 平均 W |",
+              "|---|---|---|---:|---:|---:|---:|---:|"]
+    for row in sections["replay_metrics"]:
+        if row["policy"] not in {"adaptive", "adaptive_pooled", str(h), "1"}:
             continue
-        lines.append(f"| {r['scenario']} | {r['model']} | {r['policy']} | {r['log_loss']:.6f} "
-                     f"| {r['pr_auc_ap']:.6f} | {r['ece_10']:.6f} | {pp(r['bias'])} "
-                     f"| {r['mean_w_days']:.2f} | {r['mean_observed_duration_days']:.2f} |")
-    for r in sections["dataset"]:
-        scenario = r["scenario"]
-        compared = [x for x in sections["replay_metrics"]
-                    if x["scenario"] == scenario and x["model"] == "decomposition"]
-        best_fixed = min((x for x in compared if x["policy"] != "adaptive"), key=lambda x: x["log_loss"])
-        adaptive = next(x for x in compared if x["policy"] == "adaptive")
-        delta = adaptive["log_loss"] - best_fixed["log_loss"]
-        threshold = r["threshold"]
-        lines += ["", f"{scenario} 的历史验证选出阈值 {threshold:.2f}，测试期出现的 W 为 "
-                  f"{window_range(r['adaptation_days'])} 天。"
-                  f"相对测试 Log Loss 最低的固定窗 W={best_fixed['policy']} 天，"
-                  f"自适应 Log Loss 差为 {delta:+.6f}，平均 W 差为 "
-                  f"{adaptive['mean_w_days']-best_fixed['mean_w_days']:+.2f} 天。"]
-
-    lines += ["", "上述固定窗最优值来自测试结果，用于描述对照。漂移下自适应相对固定长窗的微小差异"
-              "没有做跨种子或跨漂移模式验证。漂移场景的覆盖率来自已经成熟的队列，响应受 H 天成熟等待影响，"
-              "滚动统计还会混合多个状态。结果来自一个合成种子和两个共享随机数的场景，"
-              "六档分类器与单次漂移安排不足以验证对其他业务或更复杂漂移的表现。", "",
-              "三条反馈边界及评分一致性检验已通过。全量数值见 "
-              "[窗口表](window_bias.csv)、[回放表](replay_metrics.csv)、[每日记录](replay_daily.csv)、"
-              "[历史验证](tuning.csv) 和 [运行记录](run.json)。", ""]
-    path.write_text("\n".join(lines), encoding="utf-8")
+        lines.append(f"| {row['scenario']} | {row['model']} | {row['policy']} "
+                     f"| {row['log_loss']:.6f} | {num(row['pr_auc_ap'])} | {row['ece_10']:.6f} "
+                     f"| {pp(row['bias'])} | {row['mean_w_days']:.2f} |")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")

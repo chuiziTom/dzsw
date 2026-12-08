@@ -1,0 +1,59 @@
+name: Recent delayed-feedback methods
+
+on:
+  push:
+    branches:
+      - review/delayed-feedback-fixes
+    paths:
+      - "delayed_feedback/**"
+      - "experiments/**"
+      - "tests/**"
+      - "config.json"
+      - "requirements.txt"
+      - ".github/workflows/recent-methods.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t .
+
+      - name: Main experiment
+        run: python -m experiments.run_main --output results-review-ci
+
+      - name: Ablations
+        run: python -m experiments.run_ablation --output results-review-ci
+
+      - name: Drift scenarios
+        run: python -m experiments.run_drift --output results-review-ci
+
+      - name: Multi-seed study
+        run: python -m experiments.run_multiseed --output results-review-ci --seeds 20
+
+      - name: Build report
+        run: python -m experiments.build_report --output results-review-ci
+
+      - name: Upload reproducible results
+        uses: actions/upload-artifact@v4
+        with:
+          name: recent-delayed-feedback-results
+          path: results-review-ci/
+          if-no-files-found: error
+          retention-days: 30
