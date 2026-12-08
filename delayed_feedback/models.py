@@ -192,13 +192,160 @@ def joint_exp_fit(events_by_delay, censored_by_age, alpha=.5, beta=.5):
     return estimates, rates, profile
 
 
+
+
+def _mature_group_delay(history, lookback):
+    """Return mature-cohort group CVR, delay CDF, click counts and delay events."""
+    horizon = history.horizon
+    cohort = history.cohort(horizon, horizon + lookback - 1)
+    ages, counts, sales = cohort
+    if counts.size == 0 or counts.sum() == 0:
+        cdf = np.tile(np.linspace(0.0, 1.0, horizon + 1), (GROUPS, 1))
+        return np.full(GROUPS, 0.5), cdf, np.zeros(GROUPS), np.zeros((GROUPS, horizon))
+    _, counts, sales = view(cohort, horizon)
+    clicks = counts.sum(axis=0).astype(float)
+    events_by_delay = sales.sum(axis=0).astype(float)
+    cvr = rate(events_by_delay.sum(axis=1), clicks)
+    fitted = delay_distribution(cohort, horizon)
+    cdf = fitted[0] if fitted is not None else np.tile(
+        np.linspace(0.0, 1.0, horizon + 1), (GROUPS, 1)
+    )
+    return cvr, cdf, clicks, events_by_delay
+
+
+def ulc_group_cvr(history, lookback, window, counterfactual_days=None):
+    """Group-table ULC baseline using counterfactual label correction.
+
+    For each elapsed age a, a historical cohort observed at age a + tau is
+    treated as if it had been collected at age a. Among samples still negative
+    at that counterfactual deadline, conversions arriving in (a, a+tau] are
+    positive counterfactual labels. A Beta-smoothed group x age table estimates
+    P(final conversion | observed negative, group, age). Current negative
+    samples receive this soft positive label.
+
+    This is a lightweight tabular approximation of Wang et al. (KDD 2023):
+    it preserves counterfactual labeling and the label-corrected objective,
+    but replaces the paper's neural LC/CVR networks and alternating embedding
+    transfer with a group-by-age lookup table.
+    """
+    horizon = history.horizon
+    tau = horizon if counterfactual_days is None else max(1, int(counterfactual_days))
+    mature_cvr, mature_cdf, _, _ = _mature_group_delay(history, lookback)
+    correction = np.zeros((GROUPS, horizon + 1), dtype=float)
+
+    for age in range(1, horizon):
+        counterfactual_age = age + tau
+        _, cf_counts, cf_sales = history.cohort(counterfactual_age, counterfactual_age)
+        if cf_counts.size:
+            clicks = cf_counts[0].astype(float)
+            delays = cf_sales[0].astype(float)
+            not_yet = np.maximum(clicks - delays[:, :age].sum(axis=1), 0.0)
+            end = min(age + tau, horizon)
+            counterfactual_positive = delays[:, age:end].sum(axis=1)
+            correction[:, age] = (counterfactual_positive + 0.5) / (not_yet + 1.0)
+        else:
+            covered = mature_cdf[:, age]
+            correction[:, age] = (
+                mature_cvr * (1.0 - covered)
+                / np.maximum(1.0 - mature_cvr * covered, 1e-9)
+            )
+
+    # At H, an unconverted sample is a known negative, not a false negative.
+    correction[:, horizon] = 0.0
+    ages, counts, sales = history.cohort(1, lookback)
+    if counts.size == 0 or counts.sum() == 0:
+        return np.full(GROUPS, 0.5)
+
+    caps = np.minimum(ages, window)
+    corrected_positive = np.zeros(GROUPS, dtype=float)
+    total_clicks = counts.sum(axis=0).astype(float)
+    for index, age in enumerate(caps):
+        observed = sales[index, :, :age].sum(axis=1).astype(float)
+        censored = counts[index].astype(float) - observed
+        corrected_positive += observed + censored * correction[:, age]
+    return np.clip((corrected_positive + 0.5) / (total_clicks + 1.0), 1e-6, 1 - 1e-6)
+
+
+def ddfm_group_cvr(history, lookback, window, alpha=0.5):
+    """Group-table DDFM dual-estimator baseline.
+
+    The fresh stream contains clicks that have reached the waiting window W.
+    The duplicate stream contains delayed positives (W < delay <= H) and
+    mature real negatives. The latent weights z1 and z2 are estimated from a
+    mature group-level CVR and delay CDF, then the two unbiased soft-label
+    estimators are combined with alpha.
+
+    This preserves DDFM's two-stream objective but replaces its shared-bottom
+    neural p_rn/p_fn classifiers with mature-cohort group estimates. It is
+    therefore a mechanism-level approximation, not a full network reproduction.
+    """
+    horizon = history.horizon
+    alpha = float(np.clip(alpha, 0.0, 1.0))
+    mature_cvr, cdf, mature_clicks, events_by_delay = _mature_group_delay(
+        history, lookback
+    )
+    if mature_clicks.sum() <= 0:
+        _, counts, sales = view(history.cohort(1, lookback), window)
+        events = sales.sum(axis=-1).sum(axis=0)
+        return rate(events, counts.sum(axis=0))
+
+    # Newly observed stream: every click has waited at least W days.
+    _, observed_counts, observed_sales = view(
+        history.cohort(window, lookback), window
+    )
+    if observed_counts.size == 0 or observed_counts.sum() == 0:
+        observed_positive = np.zeros(GROUPS, dtype=float)
+        observed_negative = np.zeros(GROUPS, dtype=float)
+    else:
+        observed_positive = observed_sales.sum(axis=(0, 2)).astype(float)
+        observed_negative = (
+            observed_counts.sum(axis=0).astype(float) - observed_positive
+        )
+
+    covered = np.clip(cdf[:, window], 0.0, 1.0)
+    fake_negative_mass = mature_cvr * (1.0 - covered)
+    z1 = (1.0 - mature_cvr) / np.maximum(
+        1.0 - mature_cvr * covered, 1e-9
+    )
+    observed_positive_eff = observed_positive + observed_negative * (1.0 - z1)
+    observed_negative_eff = observed_negative * z1
+    observed_total_eff = observed_positive_eff + observed_negative_eff
+    observed_estimate = np.divide(
+        observed_positive_eff, observed_total_eff,
+        out=mature_cvr.copy(), where=observed_total_eff > 0
+    )
+
+    # Duplicated stream: delayed positives and true negatives from mature clicks.
+    duplicate_positive = events_by_delay[:, window:].sum(axis=1)
+    duplicate_negative = np.maximum(
+        mature_clicks - events_by_delay.sum(axis=1), 0.0
+    )
+    z2 = np.clip((1.0 - mature_cvr) + fake_negative_mass, 1e-6, 1.0)
+    duplicate_positive_eff = duplicate_positive + duplicate_negative * (1.0 - z2)
+    duplicate_negative_eff = duplicate_negative * z2
+    duplicate_total_eff = duplicate_positive_eff + duplicate_negative_eff
+    duplicate_estimate = np.divide(
+        duplicate_positive_eff, duplicate_total_eff,
+        out=mature_cvr.copy(), where=duplicate_total_eff > 0
+    )
+
+    return np.clip(
+        alpha * observed_estimate + (1.0 - alpha) * duplicate_estimate,
+        1e-6, 1 - 1e-6
+    )
+
+
 class DelayedModels:
     """Fit every estimator on the same recent clicks for one window ``W``."""
 
-    def __init__(self, history, lookback, group_delay=True):
+    def __init__(self, history, lookback, group_delay=True,
+                 ulc_counterfactual_days=None, ddfm_alpha=0.5):
+        self.history = history
         self.horizon = history.horizon
         self.lookback = lookback
         self.group_delay = group_delay
+        self.ulc_counterfactual_days = ulc_counterfactual_days
+        self.ddfm_alpha = ddfm_alpha
         self.recent = history.cohort(1, lookback)
         anchor_age = max(lookback + 1, self.horizon)
         self.anchor = history.cohort(anchor_age, anchor_age + lookback - 1)
@@ -256,6 +403,12 @@ class DelayedModels:
         # ``curves[:, j]`` is F(j + 1), so the capped age indexes it at ``age - 1``.
         chapelle = censored_cvr(events, censored, curves[:, caps - 1].T)
         esdfm = self._esdfm(events_by_age, censored, cdf[:, caps].T, naive)
+        ulc_group = ulc_group_cvr(
+            self.history, self.lookback, window, self.ulc_counterfactual_days
+        )
+        ddfm_group = ddfm_group_cvr(
+            self.history, self.lookback, window, self.ddfm_alpha
+        )
 
         fits = {
             "naive": naive,
@@ -263,6 +416,8 @@ class DelayedModels:
             "decomposition": decomposition,
             "chapelle_exp": chapelle,
             "esdfm_weighted": esdfm,
+            "ulc_group": ulc_group,
+            "ddfm_group": ddfm_group,
         }
         if "local" in variants:
             local = self._fallback_cdf(self.local_cdf)
@@ -298,6 +453,8 @@ class DelayedModels:
             "mean_training_age_days": float((counts * self.recent[0][:, None]).sum() / waits),
             "mean_observed_duration_days": float(information_age),
             "mean_exponential_rate": float(np.mean(rates)),
+            "ulc_counterfactual_days": int(self.horizon if self.ulc_counterfactual_days is None else self.ulc_counterfactual_days),
+            "ddfm_alpha": float(self.ddfm_alpha),
         }
         return fits, details
 
