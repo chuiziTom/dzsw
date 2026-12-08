@@ -1,83 +1,96 @@
-# 延迟转化反馈建模
+# 延迟转化反馈建模：Chapelle DFM、DDFM 与 MISS 的真实数据对比
 
-**数据说明：** 本仓库不含完整 Criteo 数据集。`samples/criteo-sample.tsv` 仅有 6 条格式样本，见 [样本说明](samples/README.md)。复现真实数据实验需从原始发布页下载完整数据，放入 `data/`。
+本仓库是一份可复现的对比研究，不做新算法设计。它回答一个问题：在同一份真实的 Criteo Sponsored Search 点击流、同一套特征、同一个在线回放协议下，三类被广泛引用的延迟反馈方法实际表现差多少、差在哪里。
 
-预测点击后 ``W`` 天内是否会转化（标签时限 ``H = 14`` 天），并处理“点击已入账、转化还没回来”的右删失问题。仓库包含模型实现、可复现实验套件、单元测试与一份完整报告。
+对比对象只有四个：
+
+| 方法 | 出处 | 一句话 |
+|---|---|---|
+| Vanilla | 本文基线 | 只等 15 分钟，没转化就记 0，普通交叉熵 |
+| Chapelle DFM | KDD 2014 | CVR 网络 + 截断指数延迟分布，未转化样本按右删失似然处理 |
+| DDFM | CIKM 2023 | 新鲜记录与复制记录分开建模，用两个隐变量分别加权两路损失 |
+| MISS | AAAI 2024 | 5 个窗口的预测头 + 轻量合成器，按窗口加权融合 |
+
+## 主要结论（详见 `results/实验报告.md`）
+
+5 个随机种子、6 小时批次、同一评价集（11064 次点击 / 972 次转化），四种方法共用同一套编码器与训练预算：
+
+| 方法 | AUC | PR-AUC | NLL | CVR 偏差 (pp) |
+|---|---|---|---|---|
+| Vanilla | 0.5874 ± 0.0139 | 0.1171 ± 0.0083 | 0.3940 ± 0.0077 | -6.95 ± 0.07 |
+| Chapelle DFM | **0.6804** ± 0.0103 | **0.1882** ± 0.0122 | **0.2852** ± 0.0028 | **-0.50** ± 0.16 |
+| DDFM | 0.6639 ± 0.0142 | 0.1702 ± 0.0158 | 0.2900 ± 0.0048 | +0.52 ± 0.70 |
+| MISS | 0.6774 ± 0.0238 | 0.1776 ± 0.0196 | 0.3051 ± 0.0072 | -3.37 ± 1.04 |
+
+在这份数据上，2014 年的 Chapelle DFM 在主指标上领先：DDFM 的 NLL 与校准已追到噪声以内（0.2900 对 0.2852，|偏差| 0.52 对 0.50 pp），但 AUC 落后 0.017；MISS 在 AUC 上与 DFM 不可区分（差 0.003，小于自身 ±0.024 的波动），却在 NLL 与校准上明显落后。报告第 7 节逐个回答研究问题，第 9 节列出局限。
+
+## 数据：必须先说清的一件事
+
+目标数据集是 **Criteo Sponsored Search Conversion Logs**（90 天、30 天归因窗口、约 310 MB 压缩 / 6.4 GB 解压）。在本执行环境中官方渠道不可用：
+
+1. `go.criteo.net/criteo-research-search-conversion.tar.gz` 302 跳转到 `criteostorage.blob.core.windows.net`，该域名在公共 DNS 上返回 NXDOMAIN，经代理访问返回 502；
+2. Hugging Face 不可达；
+3. Kaggle 只提供 Criteo Attribution（展示广告）数据集，没有 Sponsored Search 的镜像。
+
+因此本仓库的实验使用一份公开镜像中**真实的** CriteoSearchData 子集：33298 条去重后点击、2652 次 30 天内转化，字段、单位与延迟分布都与官方文件一致，但样本量约为全量的 0.5%。所有结论只主张「同数据、同协议下的相对比较」，不外推为对论文结论的否定。
+
+原始数据不入库（`data/` 已在 `.gitignore` 中）。`--raw` 指向任意一份同格式文件即可复现：
+
+- 支持 `.csv` / `.tsv` / `.gz` / `.zip` / `.tar.gz`，分隔符自动识别；
+- 分块读取，不会把 6.4 GB 一次性读进内存；解析结果会缓存为 Parquet（`data/processed/`）。
 
 ## 一条命令复现
 
-用 **Python 3.13** 和 PowerShell，在工作区根目录运行：
-
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Suite
+powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1
 ```
 
-脚本依次执行：边界与统计检查（`--check-only`）→ 主实验（稳定/突变场景的冻结窗口对照与可识别性）→ 六个消融 → 八个漂移场景 → 20 个随机种子的窗口偏差与收敛拟合 → 由 CSV 重新拼装报告 → `unittest` 测试集。所有产物写入 `results-review/`，**不会覆盖** 原有的 `results/` 与 `results-criteo/`。
+脚本依次执行：建虚拟环境并装依赖 → 单元测试 → 主实验（5 个种子 × 4 个方法）→ 由 CSV 生成四张图与中文报告。全部产物写入 `results/`。
 
-无网络时可用已缓存的 wheel：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Suite -Offline -EnvironmentDir .venv
-```
-
-单独使用：`python -m delayed_feedback --config config.json --output results` 跑原 CLI（`--check-only` / `--criteo` 同理）；`python -m unittest discover -s tests -t .` 只跑测试（当前 53 个用例）。
-
-## 目录
-
-| 路径 | 内容 |
-|---|---|
-| `config.json` | 种子、时限、候选窗口、历史回看、覆盖阈值、等待成本、自助法参数 |
-| `delayed_feedback/data.py` | 6 组流量生成器、延迟分布、8 种漂移场景、反馈入账 `History` |
-| `delayed_feedback/models.py` | 朴素/成熟标签、离散生存、CVR–延迟分解、Chapelle 指数、ES-DFM 权重、覆盖率与窗口选择 |
-| `delayed_feedback/replay.py` | 先预测后入账的流式回放、验证期冻结阈值调参、自适应窗 |
-| `delayed_feedback/metrics.py` | Log Loss、AP（并列折叠）、10 桶 ECE、移动块自助法、指数衰减拟合 |
-| `delayed_feedback/checks.py` | 边界、模型、覆盖率与策略的四类验收检查 |
-| `delayed_feedback/plots.py` | 全部图（偏差、回放、消融、漂移、多种子、收敛、恢复） |
-| `experiments/` | `run_main` / `run_ablation` / `run_drift` / `run_multiseed` / `build_report` |
-| `tests/` | 生成器、删失似然、模型等价性、指标、回放与泄漏防护的单元测试 |
-| `results-review/` | 本次升级的全部产物与 [报告](results-review/报告.md) |
-| `results/` · `results-criteo/` | 原有合成实验与真实数据实验的结果（保留未动） |
-
-`results-review/` 里每个数字都能回到一张 CSV：`window_bias.csv`（冻结窗口偏差与 95% 区间）、`replay_metrics.csv`（模型 × 策略）、`replay_daily.csv`（逐日预测与 `as_of`）、`tuning.csv`（阈值候选）、`identifiability.csv`（λ 剖面似然）、`ablation*.csv`、`coverage_gap.csv`（分组加权 vs 池化覆盖率）、`drift_*.csv`、`multi_seed*.csv`、`convergence.csv`。报告 20 节的正文全部由 `build_report.py` 从这些文件回读生成，不存在手写数字。
-
-概率与偏差在 CSV 中以 0–1 的概率单位记录，图上偏差为百分点。`policy` 取固定 W 的天数或 `adaptive`；`replay_daily.csv` 的 `as_of` 是当日预测可用的最后反馈日，`scored_n=0` 表示该日点击尚未成熟。
-
-## 方法范围（避免过度声明）
-
-| 名称 | 实现 | 与文献的关系 |
-|---|---|---|
-| Naive | 直接把窗内未转化当负样本 | 基线 |
-| Mature Label | 只用已满 ``H`` 天的成熟队列 | 基线 |
-| Discrete Survival | Kaplan–Meier 型非参数风险，风险集截断到观察窗 | 标准离散生存分析 |
-| CVR–Delay Decomposition | ``p·G(W)`` 矩估计 + 借成熟队列的延迟 CDF | 等价于 Chapelle 的分解式 |
-| Chapelle Exponential | 截断指数 `g(d)`，λ 在**成熟锚点**上剖面拟合 | 复现 Chapelle (2014) 的参数族与似然，不是全文复现；窗口很小时 λ 与 ``p`` 不可分辨，`identifiability.csv` 给出剖面似然的平坦度量化 |
-| ES-DFM Weighted | 去重后的重要性权重 ``w(1)=1/G(ã)``、``w(0)=prn``，不动点求解 | 复现 Yang et al. (AAAI-21) 的**重加权机制**；论文的重复正样本插入、三个神经网络头未实现，故不称“复现论文模型” |
-| Proposed | 按当前流量构成加权的覆盖率 ``Ĝ(W)=Σ_g n_g p_g G_g(W)/Σ_g n_g p_g``（延迟 PMF 与组 CVR 两级收缩）+ 冻结阈值的自适应窗口 | 本作业的创新点 |
-
-## 主要结论（seed 20261115）
-
-| 场景 / 模型 | 平均 W | 偏差（对真值） | Log Loss | AP | ECE |
-|---|---:|---:|---:|---:|---:|
-| stable · naive | 1 | −6.63pp | 0.34542 | 0.1546 | 0.0663 |
-| stable · decomposition | 1 | +0.39pp | 0.28689 | 0.1538 | 0.0058 |
-| stable · decomposition | 14 | −0.04pp | 0.28571 | 0.1578 | 0.0019 |
-| stable · decomposition adaptive | 3.00 | +0.08pp | 0.28606 | 0.1575 | 0.0022 |
-| abrupt · naive | 1 | −12.58pp | 0.58298 | 0.2014 | 0.1258 |
-| abrupt · decomposition adaptive | 5.33 | −3.46pp | 0.39948 | 0.2186 | 0.0346 |
-| abrupt · decomposition | 14 | −2.03pp | 0.39175 | 0.2243 | 0.0203 |
-
-要点：删失校正把 1 天窗口的偏差从 −6.6pp 压到 +0.4pp，同时 Log Loss 降 0.059；窗口拉满后它主要变成降方差。自适应窗把平均等待降到 3 天（稳定）/ 5.3 天（突变），但**没有**超过事后挑选的最优固定窗——固定窗的最优值使用了未来信息。20 个种子上朴素估计的 ``|Bias|`` 随 W 单调衰减，每日约 ×0.839（R² = 0.963），这是该生成过程下的经验速率，不是普遍定律。漂移场景的最强失效为 `abrupt` 峰值 8.53pp、半恢复 7 天。
-
-## 真实数据实验
-
-入口为 [Criteo Attribution Modeling for Bidding Dataset](https://huggingface.co/datasets/criteo/criteo-attribution-dataset)（CC BY-NC-SA 4.0）。把完整压缩包放到 `data/criteo_attribution_dataset.tsv.gz`（653,015,824 字节，按发布方 SHA-256 校验；`results-criteo/run.json` 记录了本机实测的校验值）后运行：
+无网络时用已缓存的 wheel：
 
 ```powershell
-& .\.venv\Scripts\python.exe -m delayed_feedback --criteo .\data\criteo_attribution_dataset.tsv.gz
+powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Offline
 ```
 
-默认输出 `results-criteo`。该数据集**只记录曝光时间**，因此在发生点击的曝光行上用曝光时间近似点击时间，这是一个明确的代理变量假设；标签时限用 7 天，时间划分与入账规则见报告。Criteo Sponsored Search Conversion Log 提供真实点击时间，但本环境没有该档案，因此真实数据结论只限 Attribution，不与合成结论混合陈述。
+单独跑某一环：
 
-## 已知局限
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tests -t .      # 45 个用例，约 3 秒
+.venv\Scripts\python.exe -m experiments.run_main --seeds 1       # 单种子约 25 秒
+.venv\Scripts\python.exe -m experiments.build_report             # 只重画图与报告
+```
 
-单一延迟分布族、6 个分组常值预测器（PR-AUC 只反映组间排序）、``G`` 一律从成熟队列借用（可错的迁移假设）、窗口只能取 8 个离散候选（因此覆盖率的小幅改进会被阈值网格吸收）、真实日志只有一份历史因而无法做多种子重复抽样。
+## 项目结构
+
+```
+delayed_feedback/
+  data.py           读取、审计、编码、时间切分（单位与合法性检查都在这里）
+  net.py            共享编码器、头、固定预算的训练器
+  stream.py         反馈到达与样本年龄的记账（View）
+  baselines.py      Vanilla
+  chapelle_dfm.py   截断指数延迟分布 + 删失似然
+  ddfm.py           双损失 + 双隐变量，按官方实现的两阶段预训练
+  miss.py           多窗口预测头 + 合成器
+  replay.py         predict-then-ingest 的在线回放与打分
+  metrics.py        AUC / AP / NLL / 偏差 / ECE
+  plots.py          四张图（中文坐标轴）
+experiments/
+  run_main.py       主实验：5 个种子 × 4 个方法 → results/*.csv
+  build_report.py   由 CSV 生成四张图与 results/实验报告.md，并逐项回比数字
+tests/              45 个用例：数据、删失边界、回放顺序、四个方法的数学
+results/            CSV、四张 PNG、实验报告.md、report_check.csv
+```
+
+## 三个容易被忽略的实现细节
+
+1. **`product_price` 不能用**：这份镜像里 `price > 0` 与 `Sale = 1` 完全等价，把它当特征会让 AUC 直接等于 1.000。它已从特征集中移除，只在数据审计里出现。
+2. **DDFM 的预训练是两个阶段**：CVR 头用普通交叉熵（窗口外的转化记 0），辅助头用 `p_rn` / `p_fn` 的标签；只训练辅助头会让 CVR 头在在线阶段开始时还是随机初始化。
+3. **MISS 的 5 个头一次反向传播联合更新**：逐头串行更新会把共享底层在同一批数据上更新 5 次，输出退化成 0/1。
+
+## 复现实验的判定标准
+
+- 同一评价集：在线窗口内标签已在数据中成熟的全部点击，四个方法在同一批 click 上打分。
+- 同一特征与编码：词表只在预训练期拟合，高基数 ID 用 `blake2b` 稳定哈希，任何种子看到同一份编码。
+- 同一预算：编码器结构、学习率（1e-3）、每次更新步数（6）、预训练步数（200）对四个方法相同。
+- 无未来信息：`Sale`、`SalesAmountInEuro`、`time_delay_for_conversion`、`click_timestamp` 都不是模型输入；在线阶段先打分再接收反馈，由 `replay.run()` 的顺序保证，并有单元测试锁定。

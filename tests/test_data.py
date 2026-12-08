@@ -1,155 +1,100 @@
+"""Reading, auditing and encoding the raw dump."""
+
+from __future__ import annotations
+
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
-from delayed_feedback.data import (
-    BASE_CVR,
-    Clicks,
-    DRIFT_SCENARIOS,
-    History,
-    drift_periods,
-    mature_mask,
-    regime_weight,
-    simulate,
-)
+from delayed_feedback import data as D
+from tests import helpers
 
 
-CONFIG = {
-    "seed": 7, "horizon_days": 4, "windows_days": [1, 2, 4], "lookback_days": 4,
-    "calendar_days": 30, "clicks_per_day": 50, "validation_start": 12, "test_start": 20,
-    "drift_periods": [], "coverage_thresholds": [.7, .9],
-    "wait_penalty_per_day": .0004, "bootstrap_draws": 40, "bootstrap_block_days": 2,
-}
+class RawReadingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.path, cls.frame, cls.audit, cls.expected = helpers.build(Path(cls._tmp.name))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_rows_survive_audit_exactly(self) -> None:
+        self.assertEqual(self.audit.rows_raw, self.expected["rows_in_file"])
+        self.assertEqual(self.audit.duplicate_rows, self.expected["duplicates"])
+        self.assertEqual(self.audit.sale_without_delay, self.expected["broken"])
+        self.assertEqual(len(self.frame), self.expected["kept"])
+        self.assertEqual(self.audit.rows_unique, self.expected["kept"])
+
+    def test_chunked_reading_sees_every_row_once(self) -> None:
+        chunks = list(D.read_raw(self.path, chunksize=97))
+        self.assertGreater(len(chunks), 1, "chunked reading must not load the dump in one go")
+        self.assertEqual(sum(len(chunk) for chunk in chunks), self.expected["rows_in_file"])
+
+    def test_frame_is_sorted_and_rebased(self) -> None:
+        clicks = self.frame["click_ts"].to_numpy()
+        self.assertTrue(np.all(np.diff(clicks) >= 0), "clicks must be in time order")
+        self.assertEqual(int(clicks[0]), 0, "click_ts is rebased to start at zero")
+        self.assertEqual(self.frame.attrs["t0_epoch"], helpers.BASE_TS)
+
+    def test_delay_unit_is_seconds(self) -> None:
+        delay = self.frame.loc[self.frame["converted"] == 1, "delay_s"].to_numpy()
+        self.assertEqual(int(delay.max()), D.HORIZON_S + 1)
+        self.assertLess(delay.max() / D.SECONDS_A_DAY, D.HORIZON_DAYS + 0.1,
+                        "a delay of days would be 86400x larger and break the window")
+
+    def test_label_columns_are_legal(self) -> None:
+        converted = self.frame["converted"].to_numpy().astype(bool)
+        delay = self.frame["delay_s"].to_numpy()
+        self.assertTrue(np.all(delay[converted] >= 0), "converted rows must carry a delay")
+        self.assertTrue(np.all(delay[~converted] == -1), "negatives must carry -1")
+
+    def test_label_fields_never_become_features(self) -> None:
+        features = set(D.CAT_LOW) | set(D.CAT_HASH) | set(D.NUMERIC)
+        self.assertFalse(features & set(D.LABEL_FIELDS))
+        self.assertNotIn("product_price", features, "price is a label artefact in this dump")
+        self.assertNotIn("SalesAmountInEuro", features)
+        self.assertNotIn("click_timestamp", features)
 
 
-class TestSimulation(unittest.TestCase):
-    def test_same_seed_is_reproducible(self):
-        first = simulate(CONFIG, "stable")
-        second = simulate(CONFIG, "stable")
-        np.testing.assert_array_equal(first.delay, second.delay)
-        np.testing.assert_array_equal(first.group, second.group)
+class EncodingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        _, cls.frame, _, cls.expected = helpers.build(Path(cls._tmp.name))
+        cls.dataset, cls.vocab = helpers.build_dataset(cls.frame)
 
-    def test_different_seed_changes_draws(self):
-        other = simulate({**CONFIG, "seed": 8}, "stable")
-        self.assertFalse(np.array_equal(simulate(CONFIG, "stable").group, other.group))
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
 
-    def test_negative_delays_only_outside_horizon(self):
-        clicks = simulate(CONFIG, "stable")
-        self.assertTrue(np.all(clicks.delay >= 1))
-        self.assertTrue(np.all(clicks.delay[clicks.converted(4)] <= 4))
-        self.assertTrue(np.all(clicks.delay[~clicks.converted(4)] == 5))
+    def test_vocabulary_is_fitted_on_the_pretrain_window_only(self) -> None:
+        """A category that only appears after the cut-off must map to OOV."""
+        cutoff = helpers.PRETRAIN_DAYS * 86400
+        late = self.frame["click_ts"] >= cutoff
+        seen_before = set(self.frame.loc[~late, "product_brand"])
+        unseen = sorted(set(self.frame.loc[late, "product_brand"]) - seen_before)
+        if not unseen:
+            self.skipTest("the fixture happened to reuse every brand after the cut-off")
+        index = self.vocab.names.index("product_brand")
+        rows = self.frame.loc[self.frame["product_brand"] == unseen[0]]
+        self.assertTrue((rows["click_ts"] >= cutoff).all())
+        codes = self.vocab.transform(rows)[:, index]
+        self.assertTrue(np.all(codes == 0), "unseen categories must fall back to the OOV slot")
 
-    def test_true_probability_matches_base_regime(self):
-        clicks = simulate(CONFIG, "stable")
-        for group in range(6):
-            mask = clicks.group == group
-            self.assertAlmostEqual(clicks.probability[mask][0], BASE_CVR[group])
+    def test_encoding_is_stable_across_calls(self) -> None:
+        first = self.vocab.transform(self.frame)
+        second = self.vocab.transform(self.frame)
+        np.testing.assert_array_equal(first, second)
+        self.assertEqual(first.shape[0], len(self.frame))
 
-
-class TestRegime(unittest.TestCase):
-    """The regime weight is checked against the scenario spec, not against
-    hard-coded days, so moving a drift start does not silently break the test.
-    """
-
-    def test_stable_has_no_drift(self):
-        day = np.arange(30)
-        self.assertTrue(np.all(regime_weight(day, DRIFT_SCENARIOS["stable"]) == 0))
-        self.assertEqual(drift_periods(DRIFT_SCENARIOS["stable"], 30), [])
-
-    def test_abrupt_is_a_step(self):
-        spec = DRIFT_SCENARIOS["abrupt"]
-        start = spec["start"]
-        day = np.arange(start + 20)
-        weight = regime_weight(day, spec)
-        self.assertTrue(np.all(weight[:start] == 0))
-        self.assertTrue(np.all(weight[start:] == 1))
-        self.assertEqual(drift_periods(spec, start + 20), [[start, start + 20]])
-
-    def test_gradual_ramps_between_zero_and_one(self):
-        spec = DRIFT_SCENARIOS["gradual"]
-        start, ramp = spec["start"], spec["ramp"]
-        day = np.arange(start + ramp + 10)
-        weight = regime_weight(day, spec)
-        self.assertAlmostEqual(weight[start - 1], 0)
-        self.assertAlmostEqual(weight[start + ramp - 1], 1)
-        self.assertTrue(np.all((weight >= 0) & (weight <= 1)))
-        self.assertTrue(np.all(np.diff(weight[start - 1:start + ramp]) >= 0))
-
-    def test_periodic_oscillates(self):
-        spec = DRIFT_SCENARIOS["periodic"]
-        start, period = spec["start"], spec["period"]
-        day = np.arange(start + 2 * period)
-        weight = regime_weight(day, spec)
-        self.assertAlmostEqual(weight[start], 0)
-        self.assertAlmostEqual(weight[start + period // 2], 1)
-        self.assertGreater(weight.max(), .99)
-        self.assertLess(weight.min(), .01)
-
-    def test_component_flags_isolate_the_drift(self):
-        """Each flag switches on exactly one drifted component."""
-        start = DRIFT_SCENARIOS["abrupt"]["start"]
-        long = {**CONFIG, "calendar_days": start + 40, "clicks_per_day": 40,
-                "horizon_days": 7, "lookback_days": 7, "windows_days": [1, 7],
-                "test_start": start + 20, "validation_start": start - 20}
-        stable = simulate(long, "stable")
-
-        delay_only = simulate(long, "delay_only")
-        np.testing.assert_array_equal(delay_only.group, stable.group)
-        np.testing.assert_allclose(delay_only.probability, stable.probability)
-        self.assertFalse(np.array_equal(delay_only.delay, stable.delay))
-
-        cvr_only = simulate(long, "cvr_only")
-        np.testing.assert_array_equal(cvr_only.group, stable.group)
-        self.assertFalse(np.allclose(cvr_only.probability, stable.probability))
-        both = (cvr_only.delay <= 7) & (stable.delay <= 7)
-        np.testing.assert_array_equal(cvr_only.delay[both], stable.delay[both])
-        self.assertFalse(np.array_equal(cvr_only.delay, stable.delay))
-
-        mix_only = simulate(long, "mix_only")
-        self.assertFalse(np.array_equal(mix_only.group, stable.group))
-        np.testing.assert_allclose(mix_only.probability, BASE_CVR[mix_only.group])
-
-
-class TestStream(unittest.TestCase):
-    def setUp(self):
-        self.clicks = simulate(CONFIG, "stable")
-
-    def test_feedback_arrives_exactly_on_its_tick(self):
-        for tick, (_, arrivals, _) in enumerate(self.clicks.events(4)):
-            cohort, _, delay = arrivals
-            np.testing.assert_array_equal(cohort + delay, tick)
-
-    def test_no_feedback_before_arrival(self):
-        seen = set()
-        for tick, (batch, arrivals, _) in enumerate(self.clicks.events(4)):
-            for index in range(batch.start, batch.stop):
-                self.assertNotIn(index, seen)
-            seen.update(int(i) for i in np.flatnonzero(
-                (self.clicks.day + self.clicks.delay) == tick))
-            for cohort, group, delay in zip(*arrivals):
-                self.assertEqual(cohort + delay, tick)
-
-    def test_history_rejects_early_feedback(self):
-        history = History(self.clicks.last_day + 1, 4)
-        history.ingest(0, self.clicks.group[:5], (np.zeros(0, int), np.zeros(0, int),
-                                                  np.zeros(0, int)))
-        with self.assertRaises(ValueError):
-            history.ingest(2, self.clicks.group[:1],
-                           (np.array([0]), np.array([0]), np.array([2])))
-
-    def test_empty_cohort_before_enough_days(self):
-        history = History(self.clicks.last_day + 1, 4)
-        for tick, (batch, arrivals, _) in enumerate(self.clicks.events(4)):
-            if tick == 2:
-                ages, counts, sales = history.cohort(4, 8)
-                self.assertEqual(len(ages), 0)
-                self.assertEqual(counts.shape, (0, 6))
-            history.ingest(tick, self.clicks.group[batch], arrivals)
-
-    def test_mature_mask_requires_full_horizon(self):
-        mask = mature_mask(self.clicks, 0, 10, 4, 9)
-        self.assertTrue(np.all(self.clicks.day[mask] + 4 <= 9))
-        self.assertFalse(np.any(mask & (self.clicks.day > 5)))
+    def test_numeric_standardisation_uses_pretrain_stats(self) -> None:
+        cutoff = helpers.PRETRAIN_DAYS * 86400
+        train = self.dataset.num[self.frame["click_ts"].to_numpy() < cutoff, 0]
+        self.assertAlmostEqual(float(np.nanmean(train)), 0.0, places=4)
 
 
 if __name__ == "__main__":

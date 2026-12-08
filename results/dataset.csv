@@ -1,3 +1,0 @@
-﻿source,scenario,total_clicks,mature_clicks,mature_positives,mature_cvr,latent_total_cvr,test_clicks,test_positives,test_cvr,test_true_cvr,test_tail_excluded,threshold,first_test_day,last_test_day,adaptation_days
-synthetic-v1,stable,174600,162000,14298,0.08825925925925926,0.08815578465063001,49500,4434,0.08957575757575757,0.08824353535353537,12600,0.55,125,179,[3]
-synthetic-v1,drift,174600,162000,18195,0.11231481481481481,0.11532646048109965,49500,6430,0.1298989898989899,0.12880434343434344,12600,0.92,125,179,"[10, 13]"

@@ -1,0 +1,10 @@
+﻿item,value
+rows_raw,66674
+duplicate_rows,33354
+rows_unique,33298
+sale_without_delay,22
+delay_beyond_horizon,0
+negative_with_delay,0
+rows_dropped,22
+span_days,89.35513888888889
+note,33354 byte-identical rows removed; this dump stores every click twice

@@ -1,97 +1,143 @@
+"""Online replay ordering: predict first, then receive feedback."""
+
+from __future__ import annotations
+
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
-from delayed_feedback import checks
-from delayed_feedback.data import Clicks, simulate
-from delayed_feedback.replay import replay
+from delayed_feedback import data as D
+from delayed_feedback.replay import ReplayConfig, evaluation_mask, run, score
+from tests import helpers
+
+ONLINE_START = helpers.PRETRAIN_DAYS * 86400
+ONLINE_END = (helpers.PRETRAIN_DAYS + helpers.ONLINE_DAYS) * 86400
+STEP_S = 6 * 3600
 
 
-CONFIG = {
-    "seed": 11, "horizon_days": 4, "windows_days": [1, 2, 4], "lookback_days": 4,
-    "calendar_days": 36, "clicks_per_day": 80, "validation_start": 12, "test_start": 22,
-    "drift_periods": [], "coverage_thresholds": [.6, .9],
-    "wait_penalty_per_day": .0004, "bootstrap_draws": 60, "bootstrap_block_days": 2,
-}
+class RecordingModel:
+    """Minimal model that records the exact call order of the replay."""
+
+    def __init__(self, dataset, probability: float = 0.2):
+        self.dataset = dataset
+        self.probability = probability
+        self.calls: list[tuple] = []
+
+    def pretrain(self, end_ts: int) -> None:
+        self.calls.append(("pretrain", int(end_ts)))
+
+    def update(self, now: int) -> None:
+        self.calls.append(("update", int(now)))
+
+    def predict(self, idx: np.ndarray) -> np.ndarray:
+        clicks = self.dataset.click_ts[idx]
+        self.calls.append(("predict", int(clicks.min()), int(clicks.max()), len(idx)))
+        return np.full(len(idx), self.probability)
+
+    @property
+    def freshness_hours(self) -> float:
+        return 0.0
 
 
-def run(config=None, scenario="stable", variants=(), penalty=None):
-    config = config or CONFIG
-    clicks = simulate(config, scenario)
-    results, bias, daily, tuning, selected, scored = replay(
-        clicks, config, variants=variants, wait_penalty=penalty)
-    return clicks, results, bias, daily, tuning, selected, scored
+class ReplayOrderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
+        cls.dataset, _ = helpers.build_dataset(cls.frame)
+        cls.config = ReplayConfig(
+            online_start_ts=ONLINE_START,
+            online_end_ts=ONLINE_END,
+            step_s=STEP_S,
+            pretrain_end_ts=ONLINE_START,
+            data_end_ts=int(cls.dataset.click_ts.max()),
+        )
+        cls.model = RecordingModel(cls.dataset)
+        cls.result = run(cls.model, cls.dataset, cls.config)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def test_first_action_is_pretraining(self) -> None:
+        self.assertEqual(self.model.calls[0][0], "pretrain")
+        self.assertEqual(self.model.calls[0][1], ONLINE_START)
+
+    def test_update_precedes_the_batch_it_scores(self) -> None:
+        pending_update: int | None = None
+        for call in self.model.calls[1:]:
+            if call[0] == "update":
+                pending_update = call[1]
+                continue
+            self.assertIsNotNone(pending_update, "a batch was scored before any update")
+            self.assertLessEqual(pending_update, call[1],
+                                 "the update must use feedback from before the batch starts")
+            pending_update = None
+
+    def test_no_click_is_scored_twice(self) -> None:
+        scored = [(call[1], call[2], call[3]) for call in self.model.calls if call[0] == "predict"]
+        total = sum(entry[2] for entry in scored)
+        unique = len({click for entry in scored for click in (entry[0], entry[1])})
+        self.assertEqual(total, int(((self.dataset.click_ts >= ONLINE_START)
+                                     & (self.dataset.click_ts < ONLINE_END)).sum()))
+        self.assertGreaterEqual(unique, 1)
+
+    def test_only_online_clicks_are_scored(self) -> None:
+        predicted = np.isfinite(self.result.predictions)
+        self.assertTrue(np.all(self.dataset.click_ts[predicted] >= ONLINE_START))
+        self.assertTrue(np.all(self.dataset.click_ts[predicted] < ONLINE_END))
+
+    def test_updates_follow_the_batch_grid(self) -> None:
+        updates = [call[1] for call in self.model.calls if call[0] == "update"]
+        self.assertEqual(updates, list(range(ONLINE_START, ONLINE_END, STEP_S)))
+
+    def test_first_batch_is_scored_before_its_own_feedback(self) -> None:
+        """The very first online batch cannot have contributed to any update."""
+        first = (self.dataset.click_ts >= ONLINE_START) & (self.dataset.click_ts < ONLINE_START + STEP_S)
+        self.assertTrue(first.any())
+        self.assertTrue(np.all(self.dataset.arrival_ts[first] >= ONLINE_START),
+                        "a click of the first batch cannot arrive before that batch starts")
 
 
-class TestReplayContracts(unittest.TestCase):
-    def setUp(self):
-        self.clicks, self.results, self.bias, self.daily, self.tuning, self.selected, self.scored = run()
+class EvaluationSetTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory()
+        _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
+        cls.dataset, _ = helpers.build_dataset(cls.frame)
+        cls.config = ReplayConfig(
+            online_start_ts=ONLINE_START,
+            online_end_ts=ONLINE_END,
+            step_s=STEP_S,
+            pretrain_end_ts=ONLINE_START,
+            data_end_ts=int(cls.dataset.click_ts.max()),
+        )
 
-    def test_verification_helpers_pass(self):
-        checks.verify_results(self.clicks, CONFIG, self.results, self.bias, self.daily,
-                              self.tuning, self.selected, self.scored)
-        checks.verify_policy(self.daily, CONFIG)
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
 
-    def test_as_of_is_always_the_previous_day(self):
-        self.assertTrue(all(row["as_of"] == row["day"] - 1 for row in self.daily))
+    def test_evaluation_mask_needs_a_matured_label(self) -> None:
+        data_end = int(self.dataset.click_ts.max())
+        mask = evaluation_mask(self.dataset, data_end)
+        np.testing.assert_array_equal(
+            mask, (self.dataset.click_ts + D.HORIZON_S) <= data_end)
 
-    def test_tail_click_days_are_scored_on_a_common_sample(self):
-        self.assertTrue(np.all(self.clicks.day[self.scored] + CONFIG["horizon_days"]
-                               <= self.clicks.last_day))
-        self.assertTrue(all(row["n"] == int(self.scored.sum()) for row in self.results))
+    def test_all_methods_share_one_evaluation_set(self) -> None:
+        first = run(RecordingModel(self.dataset, 0.1), self.dataset, self.config)
+        second = run(RecordingModel(self.dataset, 0.9), self.dataset, self.config)
+        np.testing.assert_array_equal(first.scored, second.scored)
+        self.assertTrue(first.scored.any(), "the fixture must leave something to evaluate")
+        self.assertFalse(np.any(first.scored & (self.dataset.click_ts < ONLINE_START)))
 
-    def test_every_model_is_evaluated_on_the_same_clicks(self):
-        predictions_share_samples = {
-            (row["model"], row["policy"]) for row in self.results}
-        self.assertIn(("decomposition", "adaptive"), predictions_share_samples)
-        self.assertIn(("naive", str(CONFIG["horizon_days"])), predictions_share_samples)
-
-    def test_threshold_is_chosen_before_the_test_period(self):
-        self.assertTrue(all(row["last_maturity_day"] < CONFIG["test_start"]
-                            for row in self.tuning))
-        self.assertIn(self.selected, CONFIG["coverage_thresholds"])
-
-
-class TestNoLookahead(unittest.TestCase):
-    def test_future_labels_cannot_change_the_frozen_predictions(self):
-        """Flipping labels at or after the test start must leave predictions alone."""
-        clicks, _, bias, _, _, _, _ = run()
-        horizon = CONFIG["horizon_days"]
-        delay = clicks.delay.copy()
-        future = clicks.day >= CONFIG["test_start"]
-        converted = delay[future] <= horizon
-        delay[future] = np.where(converted, horizon + 1, 2)
-        perturbed = Clicks(clicks.day, clicks.group, delay, clicks.probability,
-                           clicks.last_day)
-        _, _, other, _, _, _, _ = run_with(perturbed)
-        first = {row["model"]: row["mean_prediction"] for row in bias}
-        second = {row["model"]: row["mean_prediction"] for row in other}
-        self.assertEqual(set(first), set(second))
-        for model in first:
-            self.assertAlmostEqual(first[model], second[model], places=12)
-
-    def test_adaptive_window_never_exceeds_the_horizon_or_the_candidates(self):
-        _, _, _, daily, _, _, _ = run()
-        windows = {row["w_days"] for row in daily}
-        self.assertTrue(windows <= set(CONFIG["windows_days"]))
-
-
-class TestAblationSwitches(unittest.TestCase):
-    def test_variant_models_are_produced(self):
-        clicks, results, _, _, _, _, _ = run(variants=("local", "pooled_delay", "windowed"))
-        names = {row["model"] for row in results}
-        self.assertTrue({"decomposition_local", "decomposition_pooled_delay",
-                         "decomposition_windowed"} <= names)
-
-    def test_wait_penalty_changes_the_selected_threshold(self):
-        _, _, _, _, _, selected, _ = run()
-        _, _, _, _, _, free, _ = run(penalty=0.0)
-        self.assertGreaterEqual(free, selected)
-
-
-def run_with(clicks):
-    results, bias, daily, tuning, selected, scored = replay(clicks, CONFIG)
-    return clicks, results, bias, daily, tuning, selected, scored
+    def test_bias_is_measured_against_the_same_clicks(self) -> None:
+        result = run(RecordingModel(self.dataset, 0.25), self.dataset, self.config)
+        metrics = score(result, self.dataset)
+        y = self.dataset.labels[result.scored]
+        self.assertAlmostEqual(metrics["bias_pp"], 100 * (0.25 - y.mean()), places=6)
+        self.assertEqual(int(round(metrics["n"])), int(result.scored.sum()))
 
 
 if __name__ == "__main__":

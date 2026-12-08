@@ -1,0 +1,30 @@
+﻿item,expected,found_in_report
+vanilla.auc,0.5874,True
+vanilla.ap,0.1171,True
+vanilla.nll,0.3940,True
+vanilla.bias_pp,-6.95,True
+chapelle_dfm.auc,0.6804,True
+chapelle_dfm.ap,0.1882,True
+chapelle_dfm.nll,0.2852,True
+chapelle_dfm.bias_pp,-0.50,True
+ddfm.auc,0.6639,True
+ddfm.ap,0.1702,True
+ddfm.nll,0.2900,True
+ddfm.bias_pp,+0.52,True
+miss.auc,0.6774,True
+miss.ap,0.1776,True
+miss.nll,0.3051,True
+miss.bias_pp,-3.37,True
+rows_unique,33298,True
+conversions,2652,True
+evaluation_clicks,11064,True
+evaluation_positives,972,True
+coverage.<=1d,54.49%,True
+coverage.<=7d,74.43%,True
+coverage.<=14d,85.67%,True
+coverage.<=21d,93.29%,True
+coverage.<=30d,100.00%,True
+delay_distribution.png,81 KB,True
+model_comparison.png,128 KB,True
+online_performance.png,315 KB,True
+freshness_comparison.png,104 KB,True

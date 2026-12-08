@@ -1,0 +1,2 @@
+﻿raw_file,rows_unique,conversions_30d,cvr,span_days,pretrain_days,online_days,step_hours,evaluation_clicks,evaluation_positives,features,cardinalities
+criteo_search_sample.csv,33298,2652,0.07964442308847378,89.35513888888889,30,30,6,11064,972,product_age_group;device_type;product_gender;audience_id;product_brand;product_category(1);product_category(2);product_category(3);product_category(4);product_category(5);product_category(6);product_id;product_title;user_id,7;4;5;67;850;11;24;47;30;7;2;4096;2048;8192
