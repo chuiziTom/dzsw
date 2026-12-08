@@ -10,6 +10,8 @@ from delayed_feedback.models import (
     coverage,
     coverage_pooled,
     delay_distribution,
+    ddfm_group_cvr,
+    ulc_group_cvr,
     exp_delay_fit,
     hazards,
     rate,
@@ -178,6 +180,45 @@ class TestCoverage(unittest.TestCase):
         self.assertEqual(choose_window([1, 2, 4], [.1, .2, .3], .9), 4)
         self.assertEqual(choose_window([1, 2, 4], [.1, .4, .95], .9), 4)
         self.assertEqual(choose_window([1, 2, 4], [.1, .91, .99], .9), 2)
+
+
+class TestRecentDelayedFeedbackMethods(unittest.TestCase):
+    def setUp(self):
+        self.horizon = 14
+        self.pmf = delay_pmf(self.horizon, 3.0)
+        self.truth = np.array([.03, .06, .09, .12, .16, .20])
+        self.history = History(40, self.horizon)
+        rng = np.random.default_rng(17)
+        clicks_per_group = 5000
+        for day in range(40):
+            age = 39 - day
+            for group, cvr in enumerate(self.truth):
+                self.history.clicks[day, group] = clicks_per_group
+                probabilities = np.r_[cvr * self.pmf, 1 - cvr]
+                events = rng.multinomial(clicks_per_group, probabilities)[:-1]
+                # Only feedback that has arrived by the as-of day is visible.
+                visible = min(age, self.horizon)
+                self.history.sales[day, group, :visible] = events[:visible]
+        self.history.day = 39
+
+    def test_ulc_counterfactual_label_correction_recovers_stationary_cvr(self):
+        estimate = ulc_group_cvr(
+            self.history, lookback=21, window=7, counterfactual_days=self.horizon
+        )
+        self.assertTrue(np.all(np.isfinite(estimate)))
+        np.testing.assert_allclose(estimate, self.truth, atol=0.015)
+
+    def test_ddfm_dual_stream_estimator_recovers_stationary_cvr(self):
+        estimate = ddfm_group_cvr(self.history, lookback=21, window=7, alpha=0.5)
+        self.assertTrue(np.all(np.isfinite(estimate)))
+        np.testing.assert_allclose(estimate, self.truth, atol=0.015)
+
+    def test_recent_methods_respect_probability_bounds(self):
+        for window in (1, 3, 7, 14):
+            ulc = ulc_group_cvr(self.history, 21, window, self.horizon)
+            ddfm = ddfm_group_cvr(self.history, 21, window, 0.5)
+            self.assertTrue(np.all((ulc > 0) & (ulc < 1)))
+            self.assertTrue(np.all((ddfm > 0) & (ddfm < 1)))
 
 
 if __name__ == "__main__":
