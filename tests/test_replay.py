@@ -45,6 +45,8 @@ class TestReplayContracts(unittest.TestCase):
             (row["model"], row["policy"]) for row in self.results}
         self.assertIn(("decomposition", "adaptive"), predictions_share_samples)
         self.assertIn(("naive", str(CONFIG["horizon_days"])), predictions_share_samples)
+        self.assertIn(("ulc_group", "1"), predictions_share_samples)
+        self.assertIn(("ddfm_group", "1"), predictions_share_samples)
 
     def test_threshold_is_chosen_before_the_test_period(self):
         self.assertTrue(all(row["last_maturity_day"] < CONFIG["test_start"]
