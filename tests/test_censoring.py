@@ -16,7 +16,7 @@ from tests import helpers
 class CensoringTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
+        cls._tmp = helpers.temporary_directory()
         _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
         cls.dataset, _ = helpers.build_dataset(cls.frame)
         cls.click = cls.dataset.click_ts

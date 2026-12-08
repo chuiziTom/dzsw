@@ -1,0 +1,1306 @@
+{
+  "finished_utc": "2026-12-08T05:43:34.059103+00:00",
+  "torch": "2.9.0+cpu",
+  "diagnostics": {
+    "20261208.vanilla": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261208.chapelle_dfm": {
+      "rate_per_day": 0.25613999366760254,
+      "cold_start": null
+    },
+    "20261208.ddfm": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261208.miss": {
+      "rate_per_day": null,
+      "cold_start": [
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            51200,
+            43548,
+            34718,
+            23156,
+            2860
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            52736,
+            44868,
+            35772,
+            23881,
+            2950
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2613600,
+          "mature_pool": 236,
+          "synth_steps": 2,
+          "head_eligible": [
+            13769,
+            11750,
+            9411,
+            6374,
+            1014
+          ],
+          "head_train_counts": [
+            54272,
+            46167,
+            36822,
+            24595,
+            3055
+          ],
+          "head_mature_negatives": [
+            12986,
+            10967,
+            8628,
+            5591,
+            231
+          ]
+        },
+        {
+          "now": 2635200,
+          "mature_pool": 356,
+          "synth_steps": 4,
+          "head_eligible": [
+            13824,
+            11792,
+            9480,
+            6472,
+            1135
+          ],
+          "head_train_counts": [
+            55808,
+            47470,
+            37898,
+            25323,
+            3179
+          ],
+          "head_mature_negatives": [
+            13038,
+            11006,
+            8694,
+            5686,
+            349
+          ]
+        },
+        {
+          "now": 2656800,
+          "mature_pool": 414,
+          "synth_steps": 6,
+          "head_eligible": [
+            13867,
+            11834,
+            9525,
+            6518,
+            1192
+          ],
+          "head_train_counts": [
+            57344,
+            48762,
+            38932,
+            26000,
+            3289
+          ],
+          "head_mature_negatives": [
+            13079,
+            11046,
+            8737,
+            5730,
+            404
+          ]
+        },
+        {
+          "now": 2678400,
+          "mature_pool": 596,
+          "synth_steps": 8,
+          "head_eligible": [
+            13967,
+            11921,
+            9649,
+            6679,
+            1377
+          ],
+          "head_train_counts": [
+            58880,
+            50064,
+            39990,
+            26739,
+            3421
+          ],
+          "head_mature_negatives": [
+            13167,
+            11121,
+            8849,
+            5879,
+            577
+          ]
+        },
+        {
+          "now": 2700000,
+          "mature_pool": 762,
+          "synth_steps": 10,
+          "head_eligible": [
+            14115,
+            12070,
+            9821,
+            6873,
+            1546
+          ],
+          "head_train_counts": [
+            60416,
+            51381,
+            41065,
+            27492,
+            3597
+          ],
+          "head_mature_negatives": [
+            13306,
+            11261,
+            9012,
+            6064,
+            737
+          ]
+        },
+        {
+          "now": 2721600,
+          "mature_pool": 867,
+          "synth_steps": 12,
+          "head_eligible": [
+            14150,
+            12136,
+            9897,
+            6969,
+            1652
+          ],
+          "head_train_counts": [
+            61952,
+            52693,
+            42127,
+            28241,
+            3765
+          ],
+          "head_mature_negatives": [
+            13339,
+            11325,
+            9086,
+            6158,
+            841
+          ]
+        },
+        {
+          "now": 2743200,
+          "mature_pool": 939,
+          "synth_steps": 14,
+          "head_eligible": [
+            14197,
+            12186,
+            9937,
+            7029,
+            1722
+          ],
+          "head_train_counts": [
+            63488,
+            54012,
+            43182,
+            28973,
+            3956
+          ],
+          "head_mature_negatives": [
+            13384,
+            11373,
+            9124,
+            6216,
+            909
+          ]
+        }
+      ]
+    },
+    "20261209.vanilla": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261209.chapelle_dfm": {
+      "rate_per_day": 0.2569772005081177,
+      "cold_start": null
+    },
+    "20261209.ddfm": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261209.miss": {
+      "rate_per_day": null,
+      "cold_start": [
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            51200,
+            43620,
+            34732,
+            23148,
+            2878
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            52736,
+            44921,
+            35742,
+            23831,
+            2972
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2613600,
+          "mature_pool": 236,
+          "synth_steps": 2,
+          "head_eligible": [
+            13769,
+            11750,
+            9411,
+            6374,
+            1014
+          ],
+          "head_train_counts": [
+            54272,
+            46237,
+            36788,
+            24569,
+            3100
+          ],
+          "head_mature_negatives": [
+            12986,
+            10967,
+            8628,
+            5591,
+            231
+          ]
+        },
+        {
+          "now": 2635200,
+          "mature_pool": 356,
+          "synth_steps": 4,
+          "head_eligible": [
+            13824,
+            11792,
+            9480,
+            6472,
+            1135
+          ],
+          "head_train_counts": [
+            55808,
+            47534,
+            37833,
+            25309,
+            3246
+          ],
+          "head_mature_negatives": [
+            13038,
+            11006,
+            8694,
+            5686,
+            349
+          ]
+        },
+        {
+          "now": 2656800,
+          "mature_pool": 414,
+          "synth_steps": 6,
+          "head_eligible": [
+            13867,
+            11834,
+            9525,
+            6518,
+            1192
+          ],
+          "head_train_counts": [
+            57344,
+            48848,
+            38890,
+            26024,
+            3383
+          ],
+          "head_mature_negatives": [
+            13079,
+            11046,
+            8737,
+            5730,
+            404
+          ]
+        },
+        {
+          "now": 2678400,
+          "mature_pool": 596,
+          "synth_steps": 8,
+          "head_eligible": [
+            13967,
+            11921,
+            9649,
+            6679,
+            1377
+          ],
+          "head_train_counts": [
+            58880,
+            50159,
+            39969,
+            26755,
+            3532
+          ],
+          "head_mature_negatives": [
+            13167,
+            11121,
+            8849,
+            5879,
+            577
+          ]
+        },
+        {
+          "now": 2700000,
+          "mature_pool": 762,
+          "synth_steps": 10,
+          "head_eligible": [
+            14115,
+            12070,
+            9821,
+            6873,
+            1546
+          ],
+          "head_train_counts": [
+            60416,
+            51467,
+            41032,
+            27510,
+            3699
+          ],
+          "head_mature_negatives": [
+            13306,
+            11261,
+            9012,
+            6064,
+            737
+          ]
+        },
+        {
+          "now": 2721600,
+          "mature_pool": 867,
+          "synth_steps": 12,
+          "head_eligible": [
+            14150,
+            12136,
+            9897,
+            6969,
+            1652
+          ],
+          "head_train_counts": [
+            61952,
+            52779,
+            42100,
+            28263,
+            3910
+          ],
+          "head_mature_negatives": [
+            13339,
+            11325,
+            9086,
+            6158,
+            841
+          ]
+        },
+        {
+          "now": 2743200,
+          "mature_pool": 939,
+          "synth_steps": 14,
+          "head_eligible": [
+            14197,
+            12186,
+            9937,
+            7029,
+            1722
+          ],
+          "head_train_counts": [
+            63488,
+            54081,
+            43149,
+            29003,
+            4091
+          ],
+          "head_mature_negatives": [
+            13384,
+            11373,
+            9124,
+            6216,
+            909
+          ]
+        }
+      ]
+    },
+    "20261210.vanilla": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261210.chapelle_dfm": {
+      "rate_per_day": 0.2640714645385742,
+      "cold_start": null
+    },
+    "20261210.ddfm": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261210.miss": {
+      "rate_per_day": null,
+      "cold_start": [
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            51200,
+            43524,
+            34703,
+            23213,
+            2907
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            52736,
+            44811,
+            35728,
+            23897,
+            3000
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2613600,
+          "mature_pool": 236,
+          "synth_steps": 2,
+          "head_eligible": [
+            13769,
+            11750,
+            9411,
+            6374,
+            1014
+          ],
+          "head_train_counts": [
+            54272,
+            46132,
+            36788,
+            24632,
+            3127
+          ],
+          "head_mature_negatives": [
+            12986,
+            10967,
+            8628,
+            5591,
+            231
+          ]
+        },
+        {
+          "now": 2635200,
+          "mature_pool": 356,
+          "synth_steps": 4,
+          "head_eligible": [
+            13824,
+            11792,
+            9480,
+            6472,
+            1135
+          ],
+          "head_train_counts": [
+            55808,
+            47457,
+            37864,
+            25357,
+            3255
+          ],
+          "head_mature_negatives": [
+            13038,
+            11006,
+            8694,
+            5686,
+            349
+          ]
+        },
+        {
+          "now": 2656800,
+          "mature_pool": 414,
+          "synth_steps": 6,
+          "head_eligible": [
+            13867,
+            11834,
+            9525,
+            6518,
+            1192
+          ],
+          "head_train_counts": [
+            57344,
+            48780,
+            38930,
+            26088,
+            3410
+          ],
+          "head_mature_negatives": [
+            13079,
+            11046,
+            8737,
+            5730,
+            404
+          ]
+        },
+        {
+          "now": 2678400,
+          "mature_pool": 596,
+          "synth_steps": 8,
+          "head_eligible": [
+            13967,
+            11921,
+            9649,
+            6679,
+            1377
+          ],
+          "head_train_counts": [
+            58880,
+            50095,
+            40002,
+            26828,
+            3574
+          ],
+          "head_mature_negatives": [
+            13167,
+            11121,
+            8849,
+            5879,
+            577
+          ]
+        },
+        {
+          "now": 2700000,
+          "mature_pool": 762,
+          "synth_steps": 10,
+          "head_eligible": [
+            14115,
+            12070,
+            9821,
+            6873,
+            1546
+          ],
+          "head_train_counts": [
+            60416,
+            51414,
+            41071,
+            27549,
+            3724
+          ],
+          "head_mature_negatives": [
+            13306,
+            11261,
+            9012,
+            6064,
+            737
+          ]
+        },
+        {
+          "now": 2721600,
+          "mature_pool": 867,
+          "synth_steps": 12,
+          "head_eligible": [
+            14150,
+            12136,
+            9897,
+            6969,
+            1652
+          ],
+          "head_train_counts": [
+            61952,
+            52711,
+            42124,
+            28273,
+            3915
+          ],
+          "head_mature_negatives": [
+            13339,
+            11325,
+            9086,
+            6158,
+            841
+          ]
+        },
+        {
+          "now": 2743200,
+          "mature_pool": 939,
+          "synth_steps": 14,
+          "head_eligible": [
+            14197,
+            12186,
+            9937,
+            7029,
+            1722
+          ],
+          "head_train_counts": [
+            63488,
+            54046,
+            43204,
+            29046,
+            4088
+          ],
+          "head_mature_negatives": [
+            13384,
+            11373,
+            9124,
+            6216,
+            909
+          ]
+        }
+      ]
+    },
+    "20261211.vanilla": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261211.chapelle_dfm": {
+      "rate_per_day": 0.26451414823532104,
+      "cold_start": null
+    },
+    "20261211.ddfm": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261211.miss": {
+      "rate_per_day": null,
+      "cold_start": [
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            51200,
+            43713,
+            34776,
+            23189,
+            2945
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            52736,
+            45014,
+            35800,
+            23876,
+            3033
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2613600,
+          "mature_pool": 236,
+          "synth_steps": 2,
+          "head_eligible": [
+            13769,
+            11750,
+            9411,
+            6374,
+            1014
+          ],
+          "head_train_counts": [
+            54272,
+            46337,
+            36862,
+            24576,
+            3144
+          ],
+          "head_mature_negatives": [
+            12986,
+            10967,
+            8628,
+            5591,
+            231
+          ]
+        },
+        {
+          "now": 2635200,
+          "mature_pool": 356,
+          "synth_steps": 4,
+          "head_eligible": [
+            13824,
+            11792,
+            9480,
+            6472,
+            1135
+          ],
+          "head_train_counts": [
+            55808,
+            47655,
+            37899,
+            25290,
+            3257
+          ],
+          "head_mature_negatives": [
+            13038,
+            11006,
+            8694,
+            5686,
+            349
+          ]
+        },
+        {
+          "now": 2656800,
+          "mature_pool": 414,
+          "synth_steps": 6,
+          "head_eligible": [
+            13867,
+            11834,
+            9525,
+            6518,
+            1192
+          ],
+          "head_train_counts": [
+            57344,
+            48987,
+            38976,
+            26021,
+            3402
+          ],
+          "head_mature_negatives": [
+            13079,
+            11046,
+            8737,
+            5730,
+            404
+          ]
+        },
+        {
+          "now": 2678400,
+          "mature_pool": 596,
+          "synth_steps": 8,
+          "head_eligible": [
+            13967,
+            11921,
+            9649,
+            6679,
+            1377
+          ],
+          "head_train_counts": [
+            58880,
+            50272,
+            40022,
+            26763,
+            3544
+          ],
+          "head_mature_negatives": [
+            13167,
+            11121,
+            8849,
+            5879,
+            577
+          ]
+        },
+        {
+          "now": 2700000,
+          "mature_pool": 762,
+          "synth_steps": 10,
+          "head_eligible": [
+            14115,
+            12070,
+            9821,
+            6873,
+            1546
+          ],
+          "head_train_counts": [
+            60416,
+            51591,
+            41083,
+            27515,
+            3713
+          ],
+          "head_mature_negatives": [
+            13306,
+            11261,
+            9012,
+            6064,
+            737
+          ]
+        },
+        {
+          "now": 2721600,
+          "mature_pool": 867,
+          "synth_steps": 12,
+          "head_eligible": [
+            14150,
+            12136,
+            9897,
+            6969,
+            1652
+          ],
+          "head_train_counts": [
+            61952,
+            52908,
+            42164,
+            28289,
+            3904
+          ],
+          "head_mature_negatives": [
+            13339,
+            11325,
+            9086,
+            6158,
+            841
+          ]
+        },
+        {
+          "now": 2743200,
+          "mature_pool": 939,
+          "synth_steps": 14,
+          "head_eligible": [
+            14197,
+            12186,
+            9937,
+            7029,
+            1722
+          ],
+          "head_train_counts": [
+            63488,
+            54228,
+            43228,
+            29032,
+            4078
+          ],
+          "head_mature_negatives": [
+            13384,
+            11373,
+            9124,
+            6216,
+            909
+          ]
+        }
+      ]
+    },
+    "20261212.vanilla": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261212.chapelle_dfm": {
+      "rate_per_day": 0.261712908744812,
+      "cold_start": null
+    },
+    "20261212.ddfm": {
+      "rate_per_day": null,
+      "cold_start": null
+    },
+    "20261212.miss": {
+      "rate_per_day": null,
+      "cold_start": [
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            51200,
+            43539,
+            34616,
+            23384,
+            2846
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2592000,
+          "mature_pool": 1,
+          "synth_steps": 0,
+          "head_eligible": [
+            13650,
+            11618,
+            9241,
+            6196,
+            772
+          ],
+          "head_train_counts": [
+            52736,
+            44859,
+            35652,
+            24099,
+            2930
+          ],
+          "head_mature_negatives": [
+            12879,
+            10847,
+            8470,
+            5425,
+            1
+          ]
+        },
+        {
+          "now": 2613600,
+          "mature_pool": 236,
+          "synth_steps": 2,
+          "head_eligible": [
+            13769,
+            11750,
+            9411,
+            6374,
+            1014
+          ],
+          "head_train_counts": [
+            54272,
+            46165,
+            36697,
+            24822,
+            3042
+          ],
+          "head_mature_negatives": [
+            12986,
+            10967,
+            8628,
+            5591,
+            231
+          ]
+        },
+        {
+          "now": 2635200,
+          "mature_pool": 356,
+          "synth_steps": 4,
+          "head_eligible": [
+            13824,
+            11792,
+            9480,
+            6472,
+            1135
+          ],
+          "head_train_counts": [
+            55808,
+            47482,
+            37770,
+            25515,
+            3162
+          ],
+          "head_mature_negatives": [
+            13038,
+            11006,
+            8694,
+            5686,
+            349
+          ]
+        },
+        {
+          "now": 2656800,
+          "mature_pool": 414,
+          "synth_steps": 6,
+          "head_eligible": [
+            13867,
+            11834,
+            9525,
+            6518,
+            1192
+          ],
+          "head_train_counts": [
+            57344,
+            48784,
+            38797,
+            26220,
+            3307
+          ],
+          "head_mature_negatives": [
+            13079,
+            11046,
+            8737,
+            5730,
+            404
+          ]
+        },
+        {
+          "now": 2678400,
+          "mature_pool": 596,
+          "synth_steps": 8,
+          "head_eligible": [
+            13967,
+            11921,
+            9649,
+            6679,
+            1377
+          ],
+          "head_train_counts": [
+            58880,
+            50081,
+            39846,
+            26952,
+            3463
+          ],
+          "head_mature_negatives": [
+            13167,
+            11121,
+            8849,
+            5879,
+            577
+          ]
+        },
+        {
+          "now": 2700000,
+          "mature_pool": 762,
+          "synth_steps": 10,
+          "head_eligible": [
+            14115,
+            12070,
+            9821,
+            6873,
+            1546
+          ],
+          "head_train_counts": [
+            60416,
+            51385,
+            40885,
+            27688,
+            3623
+          ],
+          "head_mature_negatives": [
+            13306,
+            11261,
+            9012,
+            6064,
+            737
+          ]
+        },
+        {
+          "now": 2721600,
+          "mature_pool": 867,
+          "synth_steps": 12,
+          "head_eligible": [
+            14150,
+            12136,
+            9897,
+            6969,
+            1652
+          ],
+          "head_train_counts": [
+            61952,
+            52719,
+            41978,
+            28459,
+            3787
+          ],
+          "head_mature_negatives": [
+            13339,
+            11325,
+            9086,
+            6158,
+            841
+          ]
+        },
+        {
+          "now": 2743200,
+          "mature_pool": 939,
+          "synth_steps": 14,
+          "head_eligible": [
+            14197,
+            12186,
+            9937,
+            7029,
+            1722
+          ],
+          "head_train_counts": [
+            63488,
+            54025,
+            43055,
+            29237,
+            3986
+          ],
+          "head_mature_negatives": [
+            13384,
+            11373,
+            9124,
+            6216,
+            909
+          ]
+        }
+      ]
+    }
+  },
+  "shared_evaluation_mask_checked": true,
+  "raw_sha256": "9baa3bf1141f5577469f0ac12d6cfd3723bb40eecef4ce41388109cc56f07a6a",
+  "provenance": {
+    "mirror_url": null,
+    "original_acquired_date": null,
+    "verified_local_copy_date": "2026-12-08",
+    "statement": "数据来自公开镜像，原始镜像的完整来源链尚无法完全验证。",
+    "subset_extraction": "接手现有66674行CSV；上游子集抽取方式、下载URL与初次获取日期无可验证记录；本次不重新抽样，仅去重、删除矛盾行并排序。"
+  },
+  "python": "3.13.14",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "seeds": [
+    20261208,
+    20261209,
+    20261210,
+    20261211,
+    20261212
+  ],
+  "step_hours": 6,
+  "config": {
+    "pretrain_days": 30,
+    "online_days": 30,
+    "horizon_days": 30,
+    "observe_window_s": 900,
+    "miss_windows": [
+      1,
+      7,
+      14,
+      21,
+      30
+    ]
+  },
+  "audit": {
+    "rows_raw": 66674,
+    "duplicate_rows": 33354,
+    "rows_unique": 33298,
+    "sale_without_delay": 22,
+    "delay_beyond_horizon": 0,
+    "negative_with_delay": 0,
+    "rows_dropped": 22,
+    "span_days": 89.35513888888889,
+    "notes": [
+      "33354 byte-identical rows removed; this dump stores every click twice"
+    ]
+  }
+}

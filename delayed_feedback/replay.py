@@ -2,7 +2,7 @@
 
 Every method walks the same batches in the same order:
 
-1. at batch start ``t`` the model is updated with feedback that arrived strictly
+1. at batch start ``t`` the model is updated with feedback that arrived at or
    before ``t`` (this is the "receive feedback" step of the previous batch);
 2. the model scores every click of ``[t, t + step)``;
 3. only after scoring does the clock advance, so no label can leak backwards.
@@ -54,7 +54,7 @@ def run(model, dataset, config: ReplayConfig) -> ReplayResult:
     freshness: list[float] = []
 
     for start, end in batches(config.online_start_ts, config.online_end_ts, config.step_s):
-        model.update(start)                      # feedback that arrived before ``start``
+        model.update(start)                      # feedback that arrived at or before ``start``
         idx = np.flatnonzero((dataset.click_ts >= start) & (dataset.click_ts < end))
         if len(idx):
             predictions[idx] = model.predict(idx)

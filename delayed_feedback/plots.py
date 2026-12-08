@@ -74,7 +74,7 @@ def delay_figure(rows: list[dict], output) -> None:
     axes[0].set_xticks(days)
     axes[0].set_ylim(0, 105)
 
-    labels = [row["bucket"] for row in hist]
+    labels = [row["bucket"].replace("d", "") for row in hist]
     counts = [row["value"] for row in hist]  # already floats after _numeric
     positions = np.arange(len(labels))
     axes[1].bar(positions, counts, color="#5b8db8")
@@ -120,7 +120,7 @@ def metric_figure(summary: list[dict], output) -> None:
         axis.set_ylim(low, high + 0.22 * (high - low))   # room for the labels
         if key == "bias_pp":
             axis.axhline(0, color="black", linewidth=0.8)
-    fig.suptitle("四种方法在真实 Criteo 数据上的主指标（5 个随机种子的均值与标准差）")
+    fig.suptitle("四种方法在真实 Criteo 数据上的主指标（随机种子均值与标准差）")
     fig.tight_layout()
     fig.savefig(output, bbox_inches="tight")
     plt.close(fig)
@@ -182,12 +182,13 @@ def freshness_figure(summary: list[dict], output) -> None:
                      edgecolor="white", linewidth=1.2, zorder=3)
         axis.annotate(f"{LABELS[method]}（{row['nll_mean']:.3f}）",
                       (x, row["nll_mean"]), textcoords="offset points",
-                      xytext=(12, -3 - 15 * rank), fontsize=8, va="center")
+                      xytext=(12, -3 - 15 * rank), fontsize=8, va="center",
+                      arrowprops=dict(arrowstyle="-", color=COLORS[method], lw=0.7))
     axis.set_xscale("log")
     axis.set_xlim(0.15, 2000)
-    axis.set_xlabel("标签等待时间（小时，对数轴，越小越新鲜）")
+    axis.set_xlabel("标签等待代理（小时，对数轴）")
     axis.set_ylabel("对数损失（越低越好）")
-    axis.set_title("准确性 vs 标签等待时间")
+    axis.set_title("准确性与标签等待时间")
     axis.set_ylim(min(row["nll_mean"] for row in rows) - 0.05,
                   max(row["nll_mean"] for row in rows) + 0.02)   # room for stacked labels
 
@@ -197,8 +198,8 @@ def freshness_figure(summary: list[dict], output) -> None:
     axis.bar(range(len(methods)), ages, color=[COLORS[m] for m in methods])
     axis.set_xticks(range(len(methods)))
     axis.set_xticklabels([LABELS[m] for m in methods], rotation=12)
-    axis.set_ylabel("平均训练样本年龄（小时，越小越新鲜）")
-    axis.set_title("训练池的平均样本年龄")
+    axis.set_ylabel("训练池年龄中位数的批次平均值（小时）")
+    axis.set_title("训练池样本年龄中位数的批次平均值")
     axis.set_ylim(0, max(ages) * 1.22)   # from zero: equal heights is the point
     for index, row in enumerate(rows):
         axis.annotate(f"{row['freshness_hours_mean']:.0f} 小时\nNLL {row['nll_mean']:.3f}",

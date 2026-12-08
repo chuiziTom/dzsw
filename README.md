@@ -1,96 +1,59 @@
-# 延迟转化反馈建模：Chapelle DFM、DDFM 与 MISS 的真实数据对比
+# 延迟转化反馈下的在线 CVR 预测方法研究
 
-本仓库是一份可复现的对比研究，不做新算法设计。它回答一个问题：在同一份真实的 Criteo Sponsored Search 点击流、同一套特征、同一个在线回放协议下，三类被广泛引用的延迟反馈方法实际表现差多少、差在哪里。
+基于 Chapelle DFM、DDFM 与 MISS 的对比分析；Vanilla 为朴素基线。研究分支 `research/focused-paper-comparison`，Draft PR #2；不修改或合并 main。
 
-对比对象只有四个：
+## 修复后结果
 
-| 方法 | 出处 | 一句话 |
-|---|---|---|
-| Vanilla | 本文基线 | 只等 15 分钟，没转化就记 0，普通交叉熵 |
-| Chapelle DFM | KDD 2014 | CVR 网络 + 截断指数延迟分布，未转化样本按右删失似然处理 |
-| DDFM | CIKM 2023 | 新鲜记录与复制记录分开建模，用两个隐变量分别加权两路损失 |
-| MISS | AAAI 2024 | 5 个窗口的预测头 + 轻量合成器，按窗口加权融合 |
+同一评价集：11064 次点击、972 次 30 天内转化，真实 CVR 8.79%。五个固定随机种子，均值 ± 标准差：
 
-## 主要结论（详见 `results/实验报告.md`）
+| 方法 | AUC ↑ | NLL ↓ | CVR 偏差（百分点） |
+|---|---|---|---|
+| vanilla | 0.5874 ± 0.0139 | 0.3940 ± 0.0077 | -6.95 |
+| chapelle_dfm | 0.6808 ± 0.0075 | 0.2859 ± 0.0023 | +0.06 |
+| ddfm | 0.6984 ± 0.0104 | 0.2782 ± 0.0025 | +1.90 |
+| miss | 0.6774 ± 0.0238 | 0.3051 ± 0.0072 | -3.37 |
 
-5 个随机种子、6 小时批次、同一评价集（11064 次点击 / 972 次转化），四种方法共用同一套编码器与训练预算：
+DDFM 的 AUC、AP 和 NLL 均值最好；Chapelle 的平均预测最接近真实 CVR。Chapelle 与 MISS 的 AUC 均值差异较小，五种子结果不足以据此宣称稳定优势。标准差重叠不是显著性检验。详见 [实验报告](results/实验报告.md) 与 [一致性检查](results/report_check.csv)。
 
-| 方法 | AUC | PR-AUC | NLL | CVR 偏差 (pp) |
-|---|---|---|---|---|
-| Vanilla | 0.5874 ± 0.0139 | 0.1171 ± 0.0083 | 0.3940 ± 0.0077 | -6.95 ± 0.07 |
-| Chapelle DFM | **0.6804** ± 0.0103 | **0.1882** ± 0.0122 | **0.2852** ± 0.0028 | **-0.50** ± 0.16 |
-| DDFM | 0.6639 ± 0.0142 | 0.1702 ± 0.0158 | 0.2900 ± 0.0048 | +0.52 ± 0.70 |
-| MISS | 0.6774 ± 0.0238 | 0.1776 ± 0.0196 | 0.3051 ± 0.0072 | -3.37 ± 1.04 |
+## 本次方法修复
 
-在这份数据上，2014 年的 Chapelle DFM 在主指标上领先：DDFM 的 NLL 与校准已追到噪声以内（0.2900 对 0.2852，|偏差| 0.52 对 0.50 pp），但 AUC 落后 0.017；MISS 在 AUC 上与 DFM 不可区分（差 0.003，小于自身 ±0.024 的波动），却在 NLL 与校准上明显落后。报告第 7 节逐个回答研究问题，第 9 节列出局限。
+- **Chapelle-style DFM adaptation**：以事件密度与右删失联合似然同时优化神经 CVR 与正标量 λ，未到达转化不读取未来延迟。按天建模，在 30 天内条件截断；区别于原论文逻辑回归和特征相关非截断指数。
+- **DDFM 重实现**：15 分钟原始记录、实际购买到达的正副本、30 天成熟负副本；历史原始记录保留。CVR 与辅助 tn/dp 使用独立编码器，整个辅助模型在线冻结；官方损失的 z₂ 原式保留，不截断。
+- **MISS paper-based reimplementation**：保留五头和合成器训练逻辑，仅增加冷启动记录。在线开始时成熟池只有 1 条，合成器未训练；30 天头主要通过已到达正例得到训练，成熟负类不足。
 
-## 数据：必须先说清的一件事
+## 数据与来源限制
 
-目标数据集是 **Criteo Sponsored Search Conversion Logs**（90 天、30 天归因窗口、约 310 MB 压缩 / 6.4 GB 解压）。在本执行环境中官方渠道不可用：
+使用现有公开镜像的 `data/raw/criteo_search_sample.csv`，66674 行经规范化去重和清理后得到 33298 点击、2652 转化、89.36 天；约为官方完整数据规模的 0.5%。上游抽样过程、原始镜像 URL 和初次下载日期无可验证记录。**数据来自公开镜像，原始镜像的完整来源链尚无法完全验证。**
 
-1. `go.criteo.net/criteo-research-search-conversion.tar.gz` 302 跳转到 `criteostorage.blob.core.windows.net`，该域名在公共 DNS 上返回 NXDOMAIN，经代理访问返回 502；
-2. Hugging Face 不可达；
-3. Kaggle 只提供 Criteo Attribution（展示广告）数据集，没有 Sponsored Search 的镜像。
+2026-12-08 核验当前文件 SHA-256：`9baa3bf1141f5577469f0ac12d6cfd3723bb40eecef4ce41388109cc56f07a6a`。核验日期不是下载日期，哈希也不能证明与官方一致。原始数据不入库。`product_price` 有标签关联，已排除。不是完整官方 6.4GB 数据。
 
-因此本仓库的实验使用一份公开镜像中**真实的** CriteoSearchData 子集：33298 条去重后点击、2652 次 30 天内转化，字段、单位与延迟分布都与官方文件一致，但样本量约为全量的 0.5%。所有结论只主张「同数据、同协议下的相对比较」，不外推为对论文结论的否定。
-
-原始数据不入库（`data/` 已在 `.gitignore` 中）。`--raw` 指向任意一份同格式文件即可复现：
-
-- 支持 `.csv` / `.tsv` / `.gz` / `.zip` / `.tar.gz`，分隔符自动识别；
-- 分块读取，不会把 6.4 GB 一次性读进内存；解析结果会缓存为 Parquet（`data/processed/`）。
-
-## 一条命令复现
+## 复现
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1
 ```
 
-脚本依次执行：建虚拟环境并装依赖 → 单元测试 → 主实验（5 个种子 × 4 个方法）→ 由 CSV 生成四张图与中文报告。全部产物写入 `results/`。
-
-无网络时用已缓存的 wheel：
+可用现有环境分别执行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\reproduce.ps1 -Offline
+.venv\Scripts\python.exe -m unittest discover -s tests -t .
+.venv\Scripts\python.exe -m experiments.run_main --output validation/single --seeds 1
+.venv\Scripts\python.exe -m experiments.run_main --output results --seeds 5
+.venv\Scripts\python.exe -m experiments.build_report
 ```
 
-单独跑某一环：
+首次需安装 `requirements.txt`，并将上述同一数据文件放在默认路径。`--raw` 可指定相同格式的本地 CSV；无法承诺未知镜像能重新下载。单种子输出单独保存，不覆盖最终五种子结果。
 
-```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -t .      # 45 个用例，约 3 秒
-.venv\Scripts\python.exe -m experiments.run_main --seeds 1       # 单种子约 25 秒
-.venv\Scripts\python.exe -m experiments.build_report             # 只重画图与报告
-```
+固定 30 天归因、15 分钟等待、MISS 1/7/14/21/30 天窗口、30 天预训练+30 天在线、6 小时批次；种子为 20261208–20261212。四法主网络结构、输入、学习率和主要更新预算一致，但 DDFM 独立辅助编码器额外增加参数及预训练成本。Trainer 名义 200 步按整轮实际执行 198 步，MISS 执行 200 步，沿用旧预算。
 
-## 项目结构
+## 代码和产物
 
-```
-delayed_feedback/
-  data.py           读取、审计、编码、时间切分（单位与合法性检查都在这里）
-  net.py            共享编码器、头、固定预算的训练器
-  stream.py         反馈到达与样本年龄的记账（View）
-  baselines.py      Vanilla
-  chapelle_dfm.py   截断指数延迟分布 + 删失似然
-  ddfm.py           双损失 + 双隐变量，按官方实现的两阶段预训练
-  miss.py           多窗口预测头 + 合成器
-  replay.py         predict-then-ingest 的在线回放与打分
-  metrics.py        AUC / AP / NLL / 偏差 / ECE
-  plots.py          四张图（中文坐标轴）
-experiments/
-  run_main.py       主实验：5 个种子 × 4 个方法 → results/*.csv
-  build_report.py   由 CSV 生成四张图与 results/实验报告.md，并逐项回比数字
-tests/              45 个用例：数据、删失边界、回放顺序、四个方法的数学
-results/            CSV、四张 PNG、实验报告.md、report_check.csv
-```
+- `delayed_feedback/`：数据、反馈视图、四法、回放、指标与中文图。
+- `tests/`：52 个用例，含联合删失估计、未来信息不变性、DDFM A–F 时序、辅助冻结和 MISS 冷启动。
+- `experiments/`：主实验与报告生成；`pre_repair_metrics.csv` 是提交 474d696 的旧表，仅用于前后对照。
+- `results/`：7 个 CSV、4 张中文 PNG、实验报告；旧实验结果已被重新生成。
+- `results_run.json`：本次运行配置、数据哈希、共享评价掩码检查、各种子的正速率和 MISS 前几批诊断。
 
-## 三个容易被忽略的实现细节
+`freshness_hours` 实际为“训练池样本年龄中位数的批次平均值（小时）”。累计池会保留历史样本，DDFM 重复事件还会改变计数，不能据此证明实时性。标签等待字段也只是入口/名义窗口代理，首次入池不等于最终标签已成熟。
 
-1. **`product_price` 不能用**：这份镜像里 `price > 0` 与 `Sale = 1` 完全等价，把它当特征会让 AUC 直接等于 1.000。它已从特征集中移除，只在数据审计里出现。
-2. **DDFM 的预训练是两个阶段**：CVR 头用普通交叉熵（窗口外的转化记 0），辅助头用 `p_rn` / `p_fn` 的标签；只训练辅助头会让 CVR 头在在线阶段开始时还是随机初始化。
-3. **MISS 的 5 个头一次反向传播联合更新**：逐头串行更新会把共享底层在同一批数据上更新 5 次，输出退化成 0/1。
-
-## 复现实验的判定标准
-
-- 同一评价集：在线窗口内标签已在数据中成熟的全部点击，四个方法在同一批 click 上打分。
-- 同一特征与编码：词表只在预训练期拟合，高基数 ID 用 `blake2b` 稳定哈希，任何种子看到同一份编码。
-- 同一预算：编码器结构、学习率（1e-3）、每次更新步数（6）、预训练步数（200）对四个方法相同。
-- 无未来信息：`Sale`、`SalesAmountInEuro`、`time_delay_for_conversion`、`click_timestamp` 都不是模型输入；在线阶段先打分再接收反馈，由 `replay.run()` 的顺序保证，并有单元测试锁定。
+52 项测试通过；最终五种子×四法全部重跑，CSV、报告、评价集及图片检查见 `report_check.csv`。论文适配边界、冷启动和来源限制均在报告列明。

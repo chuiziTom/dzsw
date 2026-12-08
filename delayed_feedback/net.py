@@ -1,7 +1,7 @@
 """Shared neural encoder and small training utilities.
 
-All four comparison objects share the same feature encoder so that differences
-in the results come from the delayed-feedback mechanism, not from the network.
+All four CVR models use the same encoder architecture with separate parameters.
+DDFM additionally maintains an independent frozen auxiliary encoder.
 """
 
 from __future__ import annotations
@@ -98,6 +98,8 @@ class Trainer:
         for _ in range(self.steps):
             idx = self.rng.integers(0, pool_size, size=min(self.batch, pool_size))
             loss = loss_fn(idx)
+            if not torch.isfinite(loss):
+                raise FloatingPointError("Nonfinite training likelihood")
             self.optimizer.zero_grad()
             loss.backward()
             nn.utils.clip_grad_norm_(self.optimizer.param_groups[0]["params"], 5.0)

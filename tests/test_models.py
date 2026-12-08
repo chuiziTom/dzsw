@@ -1,166 +1,174 @@
-"""Unit tests for the four models' mathematics and sample handling."""
-
+"""Model math and temporal regression tests."""
 from __future__ import annotations
-
 import tempfile
 import unittest
 from pathlib import Path
-
 import numpy as np
-
+import torch
 from delayed_feedback import data as D
 from delayed_feedback.baselines import Vanilla, VanillaConfig
-from delayed_feedback.chapelle_dfm import ChapelleDFM, DFMConfig, fit_exponential_rate
-from delayed_feedback.ddfm import DDFM, DDFMConfig
+from delayed_feedback.chapelle_dfm import ChapelleDFM, DFMConfig, joint_nll
+from delayed_feedback.ddfm import DDFM, DDFMConfig, ddfm_loss
 from delayed_feedback.miss import MISS, MISSConfig
 from delayed_feedback.stream import View
 from tests import helpers
-
 CHEAP = {"lr": 5e-3, "steps": 1, "batch": 32, "pretrain_steps": 2}
 
-
-class ExponentialRateTest(unittest.TestCase):
-    def test_recovers_the_rate_of_a_truncated_exponential(self) -> None:
-        want = 0.25                    # per day
+class JointCensoringTest(unittest.TestCase):
+    def test_joint_estimation_recovers_rate_and_cvr_with_censoring(self):
         rng = np.random.default_rng(3)
-        horizon = 30.0
-        draws: list[float] = []
-        while len(draws) < 4000:       # rejection sampling from the truncated law
-            value = rng.exponential(1.0 / want)
-            if value <= horizon:
-                draws.append(value)
-        got = fit_exponential_rate(np.array(draws) * D.SECONDS_A_DAY, horizon)
-        self.assertAlmostEqual(got, want, delta=0.03)
-
-    def test_degenerate_inputs_do_not_explode(self) -> None:
-        self.assertEqual(fit_exponential_rate(np.array([])), 1.0)
-        tiny = fit_exponential_rate(np.array([0.0, 0.0, 0.0]))
-        self.assertTrue(np.isfinite(tiny))
-        self.assertGreater(tiny, 0.0)
-
+        n, want_p, want_rate = 16000, .3, .25
+        age = rng.uniform(.01, 30, n)
+        delay = -np.log1p(-rng.uniform(size=n)*(1-np.exp(-want_rate*30)))/want_rate
+        event = (rng.uniform(size=n)<want_p) & (delay<=age)
+        # Unobserved future delays are not supplied to the optimizer.
+        observed = np.where(event, delay, 0)
+        logit = torch.nn.Parameter(torch.tensor(-.5,dtype=torch.float64))
+        raw = torch.nn.Parameter(torch.tensor(-.5,dtype=torch.float64))
+        opt = torch.optim.LBFGS([logit,raw], max_iter=100, tolerance_grad=1e-9)
+        def closure():
+            opt.zero_grad()
+            loss = joint_nll(logit.expand(n),torch.nn.functional.softplus(raw)+1e-6,
+                             torch.tensor(event),torch.tensor(age),torch.tensor(observed))
+            loss.backward()
+            return loss
+        opt.step(closure)
+        self.assertAlmostEqual(float(torch.sigmoid(logit).detach()),want_p,delta=.025)
+        self.assertAlmostEqual(float(torch.nn.functional.softplus(raw).detach()),want_rate,delta=.025)
+        self.assertTrue(torch.isfinite(closure()))
 
 class DelayModelTest(unittest.TestCase):
     @classmethod
-    def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
-        _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
-        cls.dataset, _ = helpers.build_dataset(cls.frame)
-        cls.pretrain_end = helpers.PRETRAIN_DAYS * 86400
-
+    def setUpClass(cls):
+        cls.tmp = helpers.temporary_directory()
+        _,frame,_,_ = helpers.build(Path(cls.tmp.name))
+        cls.dataset,_ = helpers.build_dataset(frame)
+        cls.end = helpers.PRETRAIN_DAYS*86400
     @classmethod
-    def tearDownClass(cls) -> None:
-        cls._tmp.cleanup()
-
-    def test_censoring_cdf_is_monotone_and_closes_at_the_horizon(self) -> None:
-        model = ChapelleDFM(self.dataset, DFMConfig(**CHEAP), seed=1)
-        model.pretrain(self.pretrain_end)
-        ages = np.array([0, 900, 3600, 86400, 7 * 86400, D.HORIZON_S], dtype=np.float64)
-        cdf = model._cdf(ages)
-        self.assertTrue(np.all(np.diff(cdf) >= 0), "G(a) must not decrease with age")
-        self.assertLess(cdf[0], 1e-3, "a brand-new click is almost surely not a conversion yet")
-        self.assertAlmostEqual(float(cdf[-1]), 1.0, places=6, msg="G(H) must reach 1")
-        self.assertTrue(np.all((cdf >= 0) & (cdf <= 1)))
-
-    def test_delay_rate_maximises_the_truncated_likelihood(self) -> None:
-        """Bisection on the score function must agree with a grid search."""
-        model = ChapelleDFM(self.dataset, DFMConfig(**CHEAP), seed=1)
-        model.pretrain(self.pretrain_end)
-        matured = (self.dataset.click_ts + self.dataset.delay_s) <= self.pretrain_end
-        delays = self.dataset.delay_s[(self.dataset.labels == 1) & matured] / D.SECONDS_A_DAY
-        self.assertGreater(len(delays), 0)
-        delays = np.clip(delays, 1 / 1440, D.HORIZON_DAYS)
-
-        def nll(lam: float) -> float:
-            trunc = 1.0 - np.exp(-lam * D.HORIZON_DAYS)
-            return float(-(np.log(lam) - lam * delays - np.log(trunc)).sum())
-
-        grid = np.linspace(1e-3, 6.0, 600)
-        best = grid[int(np.argmin([nll(value) for value in grid]))]
-        self.assertAlmostEqual(model.rate, best, delta=0.02)
-
-    def test_predictions_stay_inside_the_unit_interval(self) -> None:
-        model = ChapelleDFM(self.dataset, DFMConfig(**CHEAP), seed=1)
-        model.pretrain(self.pretrain_end)
-        model.update(self.pretrain_end + 3600)
-        probs = model.predict(np.arange(64))
-        self.assertTrue(np.all(probs > 0) and np.all(probs < 1))
-        self.assertTrue(np.all(np.isfinite(probs)))
-
-
-class DDFMSampleTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
-        _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
-        cls.dataset, _ = helpers.build_dataset(cls.frame)
-        cls.pretrain_end = helpers.PRETRAIN_DAYS * 86400
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls._tmp.cleanup()
-
-    def test_fresh_and_duplicated_records_are_disjoint_and_disjoint_in_time(self) -> None:
-        model = DDFM(self.dataset, DDFMConfig(**CHEAP), seed=1)
-        view = View.at(self.dataset, self.pretrain_end + 5 * 86400)
-        batch = model._batch(view)
-        ages = view.age[batch.obs_idx]
-        self.assertTrue(np.all(ages >= model.config.observe_s))
-        self.assertTrue(np.all(ages < D.HORIZON_S), "fresh records are the immature ones")
-        self.assertTrue(np.all(view.matured[batch.dup_idx]), "duplicates carry final labels")
-        overlap = np.intersect1d(batch.obs_idx, batch.dup_idx)
-        self.assertEqual(len(overlap), 0, "one click is either fresh or duplicated, never both")
-
-    def test_fresh_labels_are_the_observation_window_labels(self) -> None:
-        model = DDFM(self.dataset, DDFMConfig(**CHEAP), seed=1)
-        view = View.at(self.dataset, self.pretrain_end + 5 * 86400)
-        batch = model._batch(view)
-        expected = ((self.dataset.labels[batch.obs_idx] == 1)
-                    & (self.dataset.delay_s[batch.obs_idx] <= model.config.observe_s)
-                    & view.arrived[batch.obs_idx])
-        np.testing.assert_array_equal(batch.obs_label.astype(bool), expected)
-
-    def test_duplicate_flag_is_one_only_for_the_duplicated_part(self) -> None:
-        model = DDFM(self.dataset, DDFMConfig(**CHEAP), seed=1)
-        view = View.at(self.dataset, self.pretrain_end + 5 * 86400)
-        idx, label, dup, _, _ = model._concat(model._batch(view))
-        self.assertTrue(np.all(dup[:len(model._batch(view).obs_idx)] == 0))
-        self.assertTrue(np.all(dup[len(model._batch(view).obs_idx):] == 1))
-
-    def test_dual_loss_is_finite_and_learns(self) -> None:
-        model = DDFM(self.dataset, DDFMConfig(**CHEAP), seed=1)
-        model.pretrain(self.pretrain_end)
-        view = View.at(self.dataset, self.pretrain_end + 86400)
-        batch = model._batch(view)
-        idx, label, dup, tn, dp = model._concat(batch)
-        loss_before = float(model._loss(idx, label, dup, tn, dp).detach())
-        self.assertTrue(np.isfinite(loss_before))
-        for _ in range(40):
-            loss = model._loss(idx, label, dup, tn, dp)
-            model.trainer.optimizer.zero_grad()
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+    def test_cdf_monotone_closes_and_rate_positive(self):
+        model = ChapelleDFM(self.dataset,DFMConfig(**CHEAP),seed=1)
+        model.pretrain(self.end)
+        cdf = model._cdf(np.array([0,900,3600,86400,7*86400,D.HORIZON_S]))
+        self.assertTrue(np.all(np.diff(cdf)>=0))
+        self.assertEqual(cdf[0],0)
+        self.assertAlmostEqual(cdf[-1],1)
+        self.assertGreater(model.rate,0)
+    def test_future_delays_do_not_change_current_loss_or_gradient(self):
+        model = ChapelleDFM(self.dataset,DFMConfig(**CHEAP),seed=1)
+        view = View.at(self.dataset,self.end)
+        idx = model._pool(view)
+        before = model._loss(idx,view)
+        grad = torch.autograd.grad(before,model.raw_rate)[0]
+        old = self.dataset.delay_s.copy()
+        future = (self.dataset.labels==1) & ~view.arrived
+        self.assertTrue(future.any())
+        try:
+            self.dataset.delay_s[future] += 86400*20
+            after = model._loss(idx,View.at(self.dataset,self.end))
+            self.assertEqual(before.item(),after.item())
+            self.assertEqual(grad.item(),torch.autograd.grad(after,model.raw_rate)[0].item())
+        finally:
+            self.dataset.delay_s[:] = old
+    def test_joint_rate_is_updated_and_predictions_finite(self):
+        model = ChapelleDFM(self.dataset,DFMConfig(**CHEAP),seed=1)
+        initial = model.rate
+        model.pretrain(self.end)
+        self.assertNotEqual(initial,model.rate)
+        model.update(self.end+3600)
+        p = model.predict(np.arange(64))
+        self.assertTrue(np.all(np.isfinite(p)&(p>0)&(p<1)))
+        self.assertTrue(torch.isfinite(model._loss(model._pool(View.at(self.dataset,self.end)),View.at(self.dataset,self.end))))
+    def test_extreme_logits_have_finite_loss_and_gradients(self):
+        for value in (-1000.,1000.):
+            logit = torch.tensor([value]*4,requires_grad=True)
+            rate = torch.tensor(1e-6,requires_grad=True)
+            loss = joint_nll(logit,rate,torch.tensor([False,False,True,True]),
+                             torch.tensor([0.,30.,1.,30.]),torch.tensor([0.,0.,0.,30.]))
             loss.backward()
-            model.trainer.optimizer.step()
-        loss_after = float(model._loss(idx, label, dup, tn, dp).detach())
-        self.assertLess(loss_after, loss_before, "the dual loss must decrease on its own batch")
+            self.assertTrue(torch.isfinite(loss))
+            self.assertTrue(torch.isfinite(logit.grad).all() and torch.isfinite(rate.grad))
 
-    def test_latent_variables_are_probabilities(self) -> None:
-        model = DDFM(self.dataset, DDFMConfig(**CHEAP), seed=1)
-        model.pretrain(self.pretrain_end)
-        view = View.at(self.dataset, self.pretrain_end + 86400)
-        idx, label, dup, tn, dp = model._concat(model._batch(view))
-        with __import__("torch").no_grad():
-            cat, num = model.tensors.index(idx)
-            hidden = model.encoder(cat, num)
-            z1 = __import__("torch").sigmoid(model.tn(hidden)).numpy().ravel()
-            p = __import__("torch").sigmoid(model.cvr(hidden)).numpy().ravel()
-            z2 = np.clip(1 - p + __import__("torch").sigmoid(model.dp(hidden)).numpy().ravel(), 0, 1)
-        for values in (z1, z2):
-            self.assertTrue(np.all(values >= 0) and np.all(values <= 1))
-
+class DDFMEventTest(unittest.TestCase):
+    def setUp(self):
+        # 10 minute, 3 day, true negative, beyond-H, exact-wait, exact-H.
+        delay = np.array([600,3*86400,-1,D.HORIZON_S+1,900,D.HORIZON_S])
+        label = ((delay>=0)&(delay<=D.HORIZON_S)).astype(np.int8)
+        self.ds = D.Dataset(cat=np.zeros((6,1),np.int32),num=np.zeros((6,1),np.float32),
+            click_ts=np.zeros(6,dtype=np.int64),converted=(delay>=0),delay_s=delay,labels=label,
+            arrival_ts=np.where(label,delay,D.HORIZON_S),cardinalities=[2],cat_names=['x'])
+        self.model = DDFM(self.ds,DDFMConfig(**CHEAP),seed=1)
+    def records(self,click,now):
+        e=self.model.events_at(now); mask=e.click_id==click
+        return list(zip(e.sample_ts[mask],e.label[mask],e.event_type[mask]))
+    def test_A_early_conversion(self):
+        self.assertEqual(self.records(0,899),[])
+        self.assertEqual(self.records(0,900),[(900,1,'original')])
+        self.assertEqual(len(self.records(0,D.HORIZON_S)),1)
+    def test_B_delayed_conversion(self):
+        self.assertEqual(self.records(1,900),[(900,0,'original')])
+        self.assertEqual(self.records(1,3*86400)[1],(3*86400,1,'duplicated_positive'))
+    def test_C_mature_negative_and_beyond_horizon(self):
+        for i in (2,3):
+            self.assertEqual(self.records(i,D.HORIZON_S-1),[(900,0,'original')])
+            self.assertEqual(self.records(i,D.HORIZON_S)[1],(D.HORIZON_S,0,'duplicated_negative'))
+    def test_D_unarrived_positive_invisible(self):
+        self.assertEqual(len(self.records(1,2*86400)),1)
+        self.assertEqual(len(self.records(1,3*86400-1)),1)
+        self.assertEqual(len(self.records(1,3*86400)),2)
+    def test_E_original_retained_with_same_click_and_distinct_times(self):
+        e=self.model.events_at(D.HORIZON_S)
+        records=self.records(1,D.HORIZON_S)
+        self.assertEqual(records[0],(900,0,'original'))
+        self.assertEqual(records[1],(3*86400,1,'duplicated_positive'))
+        self.assertEqual((e.click_id==1).sum(),2)
+    def test_F_snapshots_do_not_duplicate_events(self):
+        for now in (D.HORIZON_S,D.HORIZON_S+1,D.HORIZON_S*2):
+            for _ in range(3):
+                e=self.model.events_at(now)
+                keys=list(zip(e.click_id,e.event_type))
+                self.assertEqual(len(keys),len(set(keys)))
+                self.assertTrue(np.all(e.sample_ts<=now))
+    def test_wait_and_horizon_inclusive_boundaries(self):
+        self.assertEqual(self.records(4,900),[(900,1,'original')])
+        self.assertEqual(self.records(5,D.HORIZON_S)[1],(D.HORIZON_S,1,'duplicated_positive'))
+    def test_future_delay_and_label_changes_do_not_change_arrived_events(self):
+        before=self.records(1,86400)
+        self.ds.delay_s[1]=10*86400
+        self.ds.arrival_ts[1]=10*86400
+        self.assertEqual(before,self.records(1,86400))
+    def test_entire_auxiliary_model_stays_frozen_online(self):
+        self.model.pretrain(86400)
+        idx=np.arange(6)
+        before=[p.detach().clone() for p in self.model.aux_parameters]
+        outputs=[t.detach().clone() for t in self.model._aux_logits(idx)]
+        self.model.update(3*86400)
+        for a,b in zip(before,self.model.aux_parameters):
+            self.assertTrue(torch.equal(a,b))
+            self.assertFalse(b.requires_grad)
+        for a,b in zip(outputs,self.model._aux_logits(idx)):
+            self.assertTrue(torch.equal(a,b))
+    def test_official_formula_unclipped_and_auxiliary_detached(self):
+        x=torch.tensor([-.7,.2,-2.,1.],requires_grad=True)
+        tn=torch.tensor([.3,-.2,.5,.8],requires_grad=True)
+        dp=torch.tensor([1.,1.,2.,2.],requires_grad=True)
+        y=torch.tensor([1.,0.,0.,1.]);d=torch.tensor([0.,0.,1.,1.])
+        p=torch.sigmoid(x.detach());z1=torch.sigmoid(tn.detach());z2=1-p+torch.sigmoid(dp.detach())
+        self.assertGreater(z2[2],1)
+        pos=torch.nn.functional.softplus(-x);neg=torch.nn.functional.softplus(x)
+        expected=((1-d)*(y*pos+(1-y)*((1-z1)*pos+z1*neg))
+                  + d*(y*pos+(1-y)*((1-z2)*pos+z2*neg))).mean()
+        got=ddfm_loss(x,y,d,tn,dp)
+        torch.testing.assert_close(got,expected)
+        got.backward()
+        self.assertIsNone(tn.grad);self.assertIsNone(dp.grad)
+        self.assertTrue(torch.isfinite(x.grad).all())
 
 class MISSWindowsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
+        cls._tmp = helpers.temporary_directory()
         _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
         cls.dataset, _ = helpers.build_dataset(cls.frame)
         cls.pretrain_end = helpers.PRETRAIN_DAYS * 86400
@@ -168,6 +176,32 @@ class MISSWindowsTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
+
+    def test_pretraining_records_all_heads_and_preserves_untrained_synthesizer(self):
+        model = MISS(self.dataset, MISSConfig(**CHEAP), seed=1)
+        before = [p.detach().clone() for p in model.synth.parameters()]
+        model.pretrain(self.pretrain_end)
+        self.assertTrue(np.all(model.head_training_counts > 0))
+        self.assertLess(model.diagnostics[0]['mature_pool'], 64)
+        self.assertEqual(model.synth_training_steps, 0)
+        self.assertLessEqual(model.diagnostics[0]['head_mature_negatives'][-1], 1)
+        for a,b in zip(before,model.synth.parameters()):
+            self.assertTrue(torch.equal(a,b))
+        model.update(self.pretrain_end + 4*86400)
+        self.assertGreater(model.synth_training_steps,0)
+
+    def test_unarrived_future_delay_cannot_change_current_head_loss(self):
+        model = MISS(self.dataset, MISSConfig(**CHEAP), seed=1)
+        view = View.at(self.dataset,self.pretrain_end)
+        idx = np.flatnonzero(view.age >= 0)
+        before = model._batch_loss(idx,view).item()
+        old=self.dataset.delay_s.copy()
+        future=(self.dataset.labels==1)&~view.arrived
+        try:
+            self.dataset.delay_s[future] += 40*86400
+            self.assertEqual(before,model._batch_loss(idx,view).item())
+        finally:
+            self.dataset.delay_s[:]=old
 
     def test_positive_weight_sums_to_one_per_conversion(self) -> None:
         model = MISS(self.dataset, MISSConfig(**CHEAP), seed=1)
@@ -234,7 +268,7 @@ class MISSWindowsTest(unittest.TestCase):
 class VanillaLabelTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
+        cls._tmp = helpers.temporary_directory()
         _, cls.frame, _, _ = helpers.build(Path(cls._tmp.name))
         cls.dataset, _ = helpers.build_dataset(cls.frame)
 

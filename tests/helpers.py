@@ -114,3 +114,23 @@ def build_dataset(frame) -> tuple[object, object]:
     cutoff = PRETRAIN_DAYS * 86400
     dataset, vocab = D.build_dataset(frame, cutoff)
     return dataset, vocab
+
+
+class temporary_directory:
+    """Portable fixture directory: inherit ACLs on restricted Windows runners.
+
+    Python 3.13's TemporaryDirectory uses mode 0700 on Windows, which can
+    exclude a sandbox's restricted token from the newly created directory.
+    """
+    def __init__(self):
+        import uuid
+        self.path = Path(__file__).resolve().parents[1] / '.test-tmp' / uuid.uuid4().hex
+        self.path.mkdir(parents=True, mode=0o777)
+        self.name = str(self.path)
+    def cleanup(self):
+        import shutil
+        shutil.rmtree(self.path)
+    def __enter__(self):
+        return self.name
+    def __exit__(self, *args):
+        self.cleanup()

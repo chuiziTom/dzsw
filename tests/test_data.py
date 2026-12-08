@@ -15,7 +15,7 @@ from tests import helpers
 class RawReadingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
+        cls._tmp = helpers.temporary_directory()
         cls.path, cls.frame, cls.audit, cls.expected = helpers.build(Path(cls._tmp.name))
 
     @classmethod
@@ -63,7 +63,7 @@ class RawReadingTest(unittest.TestCase):
 class EncodingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._tmp = tempfile.TemporaryDirectory()
+        cls._tmp = helpers.temporary_directory()
         _, cls.frame, _, cls.expected = helpers.build(Path(cls._tmp.name))
         cls.dataset, cls.vocab = helpers.build_dataset(cls.frame)
 

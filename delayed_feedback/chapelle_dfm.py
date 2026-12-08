@@ -1,20 +1,7 @@
-"""Chapelle (2014) delayed-feedback model, adapted to a streaming replay.
-
-The published DFM models the conversion probability ``p(x)`` with a logistic
-model and the delay ``T`` with an exponential distribution, then fits both by
-maximising the right-censored likelihood.  Two implementation choices are worth
-stating up front:
-
-* the delay distribution is fitted once on the matured pre-training positives
-  and then frozen (the paper also fits it jointly; a frozen rate keeps the
-  comparison with the online methods about the feedback mechanism, and the
-  fitted value is reported);
-* the censoring time of a sample is its current age, clipped at ``H``.  That is
-  the natural streaming form of the same likelihood and it uses only feedback
-  that has already arrived.
-
-This is therefore a *Chapelle-style DFM adaptation*, not a byte-for-byte
-reproduction of the KDD paper.
+"""Chapelle-style DFM: joint event/censoring likelihood, neural CVR and
+one positive scalar delay rate. Unlike Eq. (15) of Chapelle (2014), this
+adaptation conditions delays on the finite 30-day attribution window.
+All likelihood times and the rate use days; input timestamps use seconds.
 """
 
 from __future__ import annotations
@@ -23,37 +10,31 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 
 from .data import HORIZON_DAYS
-from .net import Encoder, EncoderConfig, Head, Tensors, Trainer, log1pexp, seed_everything
+from .net import Encoder, EncoderConfig, Head, Tensors, Trainer, seed_everything
 from .stream import View, median_age_hours
 
 SECONDS_A_DAY = 86400
 
 
-def fit_exponential_rate(delays_s: np.ndarray, horizon_days: float = HORIZON_DAYS) -> float:
-    """MLE of a truncated exponential rate (per day) on matured conversions."""
-    if len(delays_s) == 0:
-        return 1.0
-    t = np.clip(np.asarray(delays_s, dtype=np.float64) / SECONDS_A_DAY, 1 / 1440, horizon_days)
-    n = len(t)
-    total = float(t.sum())
+def joint_nll(logit, rate, event, age_days, delay_days, horizon_days=HORIZON_DAYS):
+    """Only observed events may supply delays; censored delay entries are ignored.
 
-    def score(lam: float) -> float:
-        x = lam * horizon_days
-        tail = np.exp(-x) / max(1e-12, 1 - np.exp(-x))
-        return n / lam - total - n * horizon_days * tail
-
-    lo, hi = 1e-5, 20.0
-    if score(lo) < 0:
-        return lo
-    for _ in range(80):
-        mid = 0.5 * (lo + hi)
-        if score(mid) > 0:
-            lo = mid
-        else:
-            hi = mid
-    return 0.5 * (lo + hi)
+    logaddexp evaluates 1-pG(a) = (1-p) + p(1-G(a)) without clipping p.
+    expm1 avoids cancellation for small rate*age and rate*horizon.
+    """
+    age = age_days.clamp(0, horizon_days)
+    norm = -torch.expm1(-rate * horizon_days)
+    cdf = -torch.expm1(-rate * age) / norm
+    # At H the survival term is exactly zero. Bound its logarithm before
+    # logaddexp to avoid undefined gradients from log(0).
+    log_survival = torch.log((1 - cdf).clamp_min(torch.finfo(logit.dtype).tiny))
+    censored = -torch.logaddexp(F.logsigmoid(-logit), F.logsigmoid(logit) + log_survival)
+    safe_delay = torch.where(event, delay_days, torch.zeros_like(delay_days))
+    observed = -F.logsigmoid(logit) - torch.log(rate) + rate * safe_delay + torch.log(norm)
+    return torch.where(event, observed, censored).mean()
 
 
 @dataclass
@@ -78,27 +59,23 @@ class ChapelleDFM:
         self.tensors = Tensors(dataset)
         self.encoder = Encoder(dataset.cardinalities, dataset.num.shape[1], EncoderConfig(seed=seed))
         self.head = Head(self.encoder.width)
+        # Fixed initial rate, independent of observed or future outcomes.
+        self.raw_rate = torch.nn.Parameter(torch.tensor(float(np.log(np.expm1(0.2)))))
         self.trainer = Trainer(
-            list(self.encoder.parameters()) + list(self.head.parameters()),
+            list(self.encoder.parameters()) + list(self.head.parameters()) + [self.raw_rate],
             lr=self.config.lr, steps=self.config.steps, batch=self.config.batch, seed=seed,
         )
-        self.rate = 1.0
         self._freshness = float("nan")
         self._mature_share = float("nan")
 
     # -- delay distribution -------------------------------------------------
-    def fit_delay(self, end_ts: int) -> float:
-        ds = self.dataset
-        matured = (ds.click_ts + ds.delay_s <= end_ts) & (ds.labels == 1)
-        self.rate = fit_exponential_rate(ds.delay_s[matured])
-        return self.rate
+    @property
+    def rate(self) -> float:
+        return float((F.softplus(self.raw_rate) + 1e-6).detach())
 
     def _cdf(self, ages_s: np.ndarray) -> np.ndarray:
-        a = np.clip(ages_s / SECONDS_A_DAY, 1e-6, HORIZON_DAYS)
-        x = self.rate * a
-        top = 1.0 - np.exp(-x)
-        full = 1.0 - np.exp(-self.rate * HORIZON_DAYS)
-        return np.clip(top / full, 1e-6, 1.0)
+        a = np.clip(np.asarray(ages_s) / SECONDS_A_DAY, 0, HORIZON_DAYS)
+        return -np.expm1(-self.rate * a) / -np.expm1(-self.rate * HORIZON_DAYS)
 
     # -- training -----------------------------------------------------------
     def _pool(self, view: View) -> np.ndarray:
@@ -108,17 +85,16 @@ class ChapelleDFM:
     def _loss(self, idx: np.ndarray, view: View):
         cat, num = self.tensors.index(idx)
         logit = self.head(self.encoder(cat, num)).squeeze(1)
-        p = torch.sigmoid(logit)
-        ds = self.dataset
-        event = torch.from_numpy(((ds.labels[idx] == 1) & view.arrived[idx]).astype(np.float32))
-        surv = torch.from_numpy(self._cdf(view.age[idx]).astype(np.float32))
-        observed = p * surv
-        nll = -(event * torch.log(p.clamp_min(1e-6))
-                + (1 - event) * torch.log((1 - observed).clamp_min(1e-6)))
-        return nll.mean()
+        event_np = view.positive[idx]
+        # Never read delay_s for unarrived conversions, including future positives.
+        delays = np.zeros(len(idx), dtype=np.float32)
+        delays[event_np] = self.dataset.delay_s[idx[event_np]] / SECONDS_A_DAY
+        return joint_nll(logit, F.softplus(self.raw_rate) + 1e-6,
+                         torch.from_numpy(event_np),
+                         torch.from_numpy((view.age[idx] / SECONDS_A_DAY).astype(np.float32)),
+                         torch.from_numpy(delays))
 
     def pretrain(self, end_ts: int) -> None:
-        self.fit_delay(end_ts)
         view = View.at(self.dataset, end_ts)
         pool = self._pool(view)
         if len(pool) == 0:

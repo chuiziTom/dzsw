@@ -9,6 +9,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import hashlib
+from datetime import datetime, timezone
+import torch
 import platform
 from dataclasses import asdict
 from pathlib import Path
@@ -88,9 +91,22 @@ def main() -> None:
 
     per_seed: list[dict] = []
     curves: list[dict] = []
+    diagnostics = {}
+    shared_mask = None
     for seed in SEEDS[:args.seeds]:
         for name, model in build_methods(dataset, seed):
             result = run(model, dataset, config)
+            mask = result.scored & np.isfinite(result.predictions)
+            if shared_mask is None:
+                shared_mask = mask.copy()
+            if not np.array_equal(mask, shared_mask):
+                raise RuntimeError('Methods must score the identical click ids')
+            if not np.isfinite(result.predictions[mask]).all():
+                raise RuntimeError('Nonfinite prediction')
+            diagnostics[f'{seed}.{name}'] = {
+                'rate_per_day': model.rate if name == 'chapelle_dfm' else None,
+                'cold_start': model.diagnostics if name == 'miss' else None,
+            }
             metrics = score(result, dataset)
             per_seed.append({
                 "method": name, "seed": seed, **metrics,
@@ -135,7 +151,18 @@ def main() -> None:
         "cardinalities": ";".join(map(str, vocab.cardinalities)),
     }])
 
-    (args.output / "run.json").write_text(json.dumps({
+    (args.output.parent / (args.output.name + "_run.json")).write_text(json.dumps({
+        'finished_utc': datetime.now(timezone.utc).isoformat(),
+        'torch': torch.__version__,
+        'diagnostics': diagnostics,
+        'shared_evaluation_mask_checked': True,
+        'raw_sha256': hashlib.file_digest(args.raw.open('rb'), 'sha256').hexdigest(),
+        'provenance': {
+            'mirror_url': None, 'original_acquired_date': None,
+            'verified_local_copy_date': '2026-12-08',
+            'statement': '数据来自公开镜像，原始镜像的完整来源链尚无法完全验证。',
+            'subset_extraction': '接手现有66674行CSV；上游子集抽取方式、下载URL与初次获取日期无可验证记录；本次不重新抽样，仅去重、删除矛盾行并排序。',
+        },
         "python": platform.python_version(),
         "platform": platform.platform(),
         "seeds": list(SEEDS[:args.seeds]),

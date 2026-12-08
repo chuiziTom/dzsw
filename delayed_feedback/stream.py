@@ -1,7 +1,7 @@
 """Event-arrival bookkeeping shared by the streaming replays.
 
 The rule everywhere is *predict first, then receive feedback*: at a batch
-boundary ``t`` a model may only use feedback that arrived strictly before ``t``.
+boundary ``t`` a model may only use feedback that arrived at or before ``t``.
 """
 
 from __future__ import annotations
@@ -50,8 +50,9 @@ def mean_age_hours(click_ts: np.ndarray, now: int) -> float:
 def median_age_hours(ages_s: np.ndarray) -> float:
     """Median age of a training pool, in hours.
 
-    The median rather than the mean: a single very old cohort would otherwise
-    dominate the number and hide which method actually trains on fresher data.
+    This is a pool statistic, not actual sampled-batch mean age. Cumulative
+    pools retain old cohorts, so this statistic cannot establish real-time
+    superiority. Duplicate events count separately when present.
     """
     if len(ages_s) == 0:
         return float("nan")

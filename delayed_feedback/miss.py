@@ -68,6 +68,9 @@ class MISS:
             list(self.encoder.parameters()) + list(self.heads.parameters()), lr=self.config.lr)
         self.synth_optimizer = torch.optim.Adam(self.synth.parameters(), lr=1e-2)
         self.rng = np.random.default_rng(seed)
+        self.head_training_counts = np.zeros(len(self.windows_s), dtype=np.int64)
+        self.synth_training_steps = 0
+        self.diagnostics = []
         self._freshness = float("nan")
         self._mature_share = float("nan")
         self._label_wait_hours = float("nan")
@@ -109,6 +112,8 @@ class MISS:
             return
         for _ in range(rounds):
             sel = pool[self.rng.integers(0, len(pool), size=min(self.config.batch, len(pool)))]
+            _, valid, _ = self._masks(view, sel)
+            self.head_training_counts += valid.sum(axis=0).astype(np.int64)
             loss = self._batch_loss(sel, view)
             self.optimizer.zero_grad()
             loss.backward()
@@ -128,22 +133,38 @@ class MISS:
             self.synth_optimizer.zero_grad()
             loss.backward()
             self.synth_optimizer.step()
+            self.synth_training_steps += 1
 
     def pretrain(self, end_ts: int) -> None:
         view = View.at(self.dataset, end_ts)
         self._train(view, max(1, self.config.pretrain_steps))
         self._train_synth(view, 30)
+        self._record_diagnostics(view)
 
     def update(self, now: int) -> None:
         view = View.at(self.dataset, now)
         self._train(view, self.config.steps)
         self._train_synth(view, 2)
+        self._record_diagnostics(view)
         pool = np.flatnonzero((view.age >= self.windows_s.min()) | view.positive)
         if len(pool):
             self._freshness = median_age_hours(view.age[pool])
             self._mature_share = float(np.mean(view.matured[pool]))
             counts = np.array([float(np.mean((view.age[pool] >= w) | view.positive[pool])) for w in self.windows_s])
             self._label_wait_hours = float(np.average(self.windows_s / 3600.0, weights=counts))
+
+    def _record_diagnostics(self, view):
+        if len(self.diagnostics) >= 9:
+            return
+        idx = np.flatnonzero(view.age >= 0)
+        _, valid, _ = self._masks(view, idx)
+        self.diagnostics.append({
+            'now': view.now, 'mature_pool': int(view.matured.sum()),
+            'synth_steps': self.synth_training_steps,
+            'head_eligible': valid.sum(axis=0).astype(int).tolist(),
+            'head_train_counts': self.head_training_counts.tolist(),
+            'head_mature_negatives': [int(((view.age >= w) & ~view.positive).sum()) for w in self.windows_s],
+        })
 
     # -- inference ----------------------------------------------------------
     @torch.no_grad()
